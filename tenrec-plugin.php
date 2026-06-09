@@ -93,7 +93,7 @@ function tenrec_admin_menu() {
         'read',                         // ログインユーザーなら誰でも閲覧可
         'tenrec',
         'tenrec_render_page',
-        'dashicons-clipboard',
+        'dashicons-microphone',
         30
     );
 }
