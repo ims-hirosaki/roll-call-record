@@ -1,0 +1,92 @@
+<?php
+if ( ! defined( 'ABSPATH' ) ) exit;
+
+/**
+ * 執行者（点呼執行者）マスタ（wp_tenrec_execs）
+ */
+class TENREC_Exec {
+
+    private static function table() {
+        global $wpdb;
+        return $wpdb->prefix . TENREC_TABLE_EXECS;
+    }
+
+    /**
+     * 一覧を取得する。
+     *
+     * @return array [ [ id, name, day, start, end ], ... ]
+     */
+    public static function get_list() {
+        global $wpdb;
+        $table = self::table();
+        $rows  = $wpdb->get_results(
+            "SELECT id, name, day_type, start_time, end_time FROM {$table} ORDER BY sort_order, id",
+            ARRAY_A
+        );
+        return array_map( function ( $r ) {
+            return array(
+                'id'    => (int) $r['id'],
+                'name'  => $r['name'],
+                'day'   => $r['day_type'],
+                'start' => $r['start_time'],
+                'end'   => $r['end_time'],
+            );
+        }, (array) $rows );
+    }
+
+    /**
+     * 追加する。
+     *
+     * @return int|false 追加した ID
+     */
+    public static function insert( $data ) {
+        global $wpdb;
+        $ok = $wpdb->insert( self::table(), array(
+            'name'       => $data['name'],
+            'day_type'   => $data['day'],
+            'start_time' => $data['start'],
+            'end_time'   => $data['end'],
+        ) );
+        return $ok ? (int) $wpdb->insert_id : false;
+    }
+
+    public static function delete( $id ) {
+        global $wpdb;
+        return $wpdb->delete( self::table(), array( 'id' => (int) $id ) );
+    }
+
+    // ── AJAX ─────────────────────────────────────────────
+
+    public static function ajax_get_list() {
+        TENREC_Ajax_Helper::verify( TENREC_CAP_VIEW );
+        wp_send_json_success( self::get_list() );
+    }
+
+    public static function ajax_save() {
+        TENREC_Ajax_Helper::verify( TENREC_CAP_EDIT );
+        $data = array(
+            'name'  => TENREC_Ajax_Helper::text_param( 'name' ),
+            'day'   => TENREC_Ajax_Helper::text_param( 'day', '全日' ),
+            'start' => TENREC_Ajax_Helper::text_param( 'start' ),
+            'end'   => TENREC_Ajax_Helper::text_param( 'end' ),
+        );
+        if ( '' === $data['name'] ) {
+            wp_send_json_error( array( 'message' => '名前を入力してください。' ) );
+        }
+        $id = self::insert( $data );
+        if ( ! $id ) {
+            wp_send_json_error( array( 'message' => '追加に失敗しました。' ) );
+        }
+        wp_send_json_success( array( 'id' => $id ) );
+    }
+
+    public static function ajax_delete() {
+        TENREC_Ajax_Helper::verify( TENREC_CAP_EDIT );
+        $id = isset( $_POST['id'] ) ? (int) $_POST['id'] : 0;
+        if ( $id <= 0 ) {
+            wp_send_json_error( array( 'message' => '無効な ID です。' ) );
+        }
+        self::delete( $id );
+        wp_send_json_success();
+    }
+}
