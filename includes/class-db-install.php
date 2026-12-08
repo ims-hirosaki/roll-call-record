@@ -1,0 +1,89 @@
+<?php
+if ( ! defined( 'ABSPATH' ) ) exit;
+
+/**
+ * テーブル作成・マイグレーション
+ */
+class TENREC_DB_Install {
+
+    /** スキーマのバージョン（テーブル構造を変えたときだけ上げる） */
+    const DB_VERSION = '1.0.0';
+
+    public static function install() {
+        global $wpdb;
+        $charset  = $wpdb->get_charset_collate();
+        $daily    = $wpdb->prefix . TENREC_TABLE_DAILY;
+        $execs    = $wpdb->prefix . TENREC_TABLE_EXECS;
+        $vehicles = $wpdb->prefix . TENREC_TABLE_VEHICLES;
+
+        // 日次記録（1日1行。運行記録は entries に JSON 配列で保存）
+        $sql_daily = "CREATE TABLE IF NOT EXISTS {$daily} (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            ymd CHAR(8) NOT NULL COMMENT 'YYYYMMDD',
+            supervisor VARCHAR(100) DEFAULT '',
+            manager VARCHAR(100) DEFAULT '',
+            manager2 VARCHAR(100) DEFAULT '',
+            helper VARCHAR(100) DEFAULT '',
+            helper2 VARCHAR(100) DEFAULT '',
+            entries LONGTEXT NOT NULL DEFAULT '[]' COMMENT 'JSON array of entry objects',
+            updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            PRIMARY KEY (id),
+            UNIQUE KEY ymd (ymd)
+        ) {$charset};";
+
+        // 執行者マスタ
+        $sql_execs = "CREATE TABLE IF NOT EXISTS {$execs} (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            name VARCHAR(100) NOT NULL,
+            day_type VARCHAR(20) DEFAULT '全日',
+            start_time VARCHAR(5) DEFAULT '',
+            end_time VARCHAR(5) DEFAULT '',
+            sort_order INT DEFAULT 0,
+            PRIMARY KEY (id)
+        ) {$charset};";
+
+        // 車両・運転者マスタ
+        $sql_vehicles = "CREATE TABLE IF NOT EXISTS {$vehicles} (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            seq VARCHAR(20) DEFAULT '',
+            bureau VARCHAR(50) DEFAULT '',
+            class_no VARCHAR(20) DEFAULT '',
+            usage_type VARCHAR(20) DEFAULT '',
+            num VARCHAR(20) DEFAULT '',
+            vehicle_type VARCHAR(50) DEFAULT '',
+            driver VARCHAR(100) DEFAULT '',
+            tel VARCHAR(30) DEFAULT '',
+            sort_order INT DEFAULT 0,
+            PRIMARY KEY (id)
+        ) {$charset};";
+
+        require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+        dbDelta( $sql_daily );
+        dbDelta( $sql_execs );
+        dbDelta( $sql_vehicles );
+
+        // 既存テーブルへのカラム追加（dbDelta が検出できない場合に備える）
+        $cols = $wpdb->get_col( "SHOW COLUMNS FROM {$daily}", 0 );
+        if ( ! in_array( 'supervisor', $cols, true ) ) {
+            $wpdb->query( "ALTER TABLE {$daily} ADD COLUMN supervisor VARCHAR(100) DEFAULT '' AFTER ymd" );
+        }
+        if ( ! in_array( 'manager2', $cols, true ) ) {
+            $wpdb->query( "ALTER TABLE {$daily} ADD COLUMN manager2 VARCHAR(100) DEFAULT '' AFTER manager" );
+        }
+        if ( ! in_array( 'helper2', $cols, true ) ) {
+            $wpdb->query( "ALTER TABLE {$daily} ADD COLUMN helper2 VARCHAR(100) DEFAULT '' AFTER helper" );
+        }
+
+        update_option( 'tenrec_db_version', self::DB_VERSION );
+    }
+
+    /**
+     * DB バージョンが現在の定義と違う場合だけ install() を実行する。
+     */
+    public static function maybe_upgrade() {
+        if ( get_option( 'tenrec_db_version' ) === self::DB_VERSION ) {
+            return;
+        }
+        self::install();
+    }
+}
