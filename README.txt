@@ -1,16 +1,15 @@
 === 点呼記録システム ===
-Version: 1.0.0
+Version: 2.0.0
 
-== インストール手順 ==
+== 概要 ==
+日毎の点呼記録簿・リスト集計・日常点検表・マスタ（執行者／車両）を管理する WordPress 管理画面プラグイン。
+v2.0.0 で他の社内プラグインと同じ構成（includes/ のクラス + admin-ajax + 画面ごとのサブメニュー）に作り直した。
+機能・DB テーブル・保存データの形式は v1 から変更していない。
 
-1. このフォルダ（tenrec-plugin）をまるごと WordPress の
-   wp-content/plugins/ にアップロードする
-
-2. WordPress 管理画面 → プラグイン → 「点呼記録システム」を有効化
-
-3. 有効化すると自動でDBテーブルが作成されます（wp_tenrec_daily, wp_tenrec_execs, wp_tenrec_vehicles）
-
-4. 管理画面の左メニューに「🚛 点呼記録」が表示されます
+== デプロイ ==
+main への push で GitHub Actions（.github/workflows/deploy.yml）が XSERVER に FTP 配置する。
+メインファイル名 tenrec-plugin.php は変更しないこと（変えるとプラグインが無効化される）。
+テーブルは有効化時のほか、admin_init で DB バージョンを見て不足分を作成する（FTP 配置では有効化フックが走らないため）。
 
 == 必要環境 ==
 - WordPress 5.8 以上
@@ -18,37 +17,45 @@ Version: 1.0.0
 - MySQL 5.7 以上（または MariaDB 10.3 以上）
 
 == フォルダ構成 ==
-tenrec-plugin/
-├── tenrec-plugin.php   ← メインファイル（DB・REST API・管理画面）
-├── assets/
-│   ├── app.js          ← フロントエンドJS（REST API通信）
-│   └── style.css       ← スタイルシート
-└── README.txt          ← このファイル
+roll-call-record/
+├── tenrec-plugin.php              ← ブートストラップ（定数・読み込み・フック登録）
+├── includes/
+│   ├── class-db-install.php       ← テーブル作成・更新
+│   ├── class-ajax-helper.php      ← nonce・権限チェック、パラメータ取得
+│   ├── class-daily.php            ← 日次点呼記録（wp_tenrec_daily）
+│   ├── class-exec.php             ← 執行者マスタ（wp_tenrec_execs）
+│   ├── class-vehicle.php          ← 車両マスタ（wp_tenrec_vehicles）・社員マスタ照会
+│   └── class-vehicle-type.php     ← 車種リスト（option: tenrec_vehicle_types）
+├── admin/
+│   ├── class-admin-menu.php       ← メニュー・アセット読み込み・AJAX アクション登録
+│   ├── views/
+│   │   ├── daily.php              ← 日毎点呼記録
+│   │   ├── list.php               ← リスト集計
+│   │   ├── inspect.php            ← 日常点検表
+│   │   └── master.php             ← マスタ管理
+│   └── assets/
+│       ├── admin.js
+│       └── admin.css
+└── README.txt
 
-== REST API エンドポイント ==
-認証: ログイン必須 + WordPress Nonce
+== 画面と権限 ==
+権限はメインファイルの定数で指定している（現在は社内共通の権限を使用）。
+  TENREC_CAP_VIEW   = access_custom_plugins          … 閲覧（日毎点呼記録・リスト集計・日常点検表）
+  TENREC_CAP_EDIT   = edit_custom_plugins            … 入力・保存・削除、CSV 出力、マスタ管理
+  TENREC_CAP_MANAGE = manage_custom_plugin_settings  … 設定（現時点で該当機能なし）
+閲覧のみのユーザーには入力欄・保存ボタン・CSV 出力を表示しない。
 
-GET    /wp-json/tenrec/v1/daily?from=YYYYMMDD&to=YYYYMMDD  → 期間の日次記録取得
-GET    /wp-json/tenrec/v1/daily/{ymd}                       → 特定日の記録取得
-POST   /wp-json/tenrec/v1/daily                             → 日次記録保存
-DELETE /wp-json/tenrec/v1/daily/{ymd}                       → 特定日の記録削除
+== AJAX アクション（admin-ajax.php / nonce: tenrec_nonce） ==
+閲覧権限:
+  tenrec_daily_get_range（from, to: YYYYMMDD）/ tenrec_daily_get_one（ymd）
+  tenrec_exec_get_list / tenrec_vehicle_get_list / tenrec_vehicle_type_get
+編集権限:
+  tenrec_daily_save / tenrec_daily_delete
+  tenrec_exec_save / tenrec_exec_delete
+  tenrec_vehicle_save / tenrec_vehicle_delete / tenrec_vehicle_bulk（CSV 取込）
+  tenrec_lookup_employee（社員コード → 氏名・電話）
+  tenrec_vehicle_type_add / tenrec_vehicle_type_delete
 
-GET    /wp-json/tenrec/v1/execs      → 執行者マスタ取得
-POST   /wp-json/tenrec/v1/execs      → 執行者追加
-DELETE /wp-json/tenrec/v1/execs/{id} → 執行者削除
-
-GET    /wp-json/tenrec/v1/vehicles          → 車両マスタ取得
-POST   /wp-json/tenrec/v1/vehicles          → 車両追加
-PUT    /wp-json/tenrec/v1/vehicles/{id}     → 車両更新
-DELETE /wp-json/tenrec/v1/vehicles/{id}     → 車両削除
-POST   /wp-json/tenrec/v1/vehicles/bulk     → 車両一括登録（CSV取込用）
-
-== データ移行（既存HTMLのlocalStorageから） ==
-ブラウザのコンソールで以下を実行してJSONをコピー：
-  JSON.stringify({
-    daily:    JSON.parse(localStorage.getItem('tenrec_daily')||'{}'),
-    execs:    JSON.parse(localStorage.getItem('tenrec_execs')||'[]'),
-    vehicles: JSON.parse(localStorage.getItem('tenrec_vehicles')||'[]')
-  })
-
-その後、WP管理画面の点呼記録システムで各マスタを手動で再登録してください。
+== 他プラグインとの関係 ==
+wp_tenrec_daily の entries（JSON）は勤怠管理プラグイン（attendance-manager）が読み込む。
+カラム構成・entries の形式を変える場合は勤怠管理側の対応が必要。

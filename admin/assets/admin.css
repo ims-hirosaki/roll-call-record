@@ -1,0 +1,347 @@
+/* =====================================================
+   点呼記録システム - 管理画面スタイル
+   すべて .tenrec-wrap の内側に限定し、WordPress 管理画面の他の部分に影響させない。
+   ===================================================== */
+@import url('https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@300;400;500;700&family=IBM+Plex+Mono:wght@400;600&display=swap');
+
+.tenrec-wrap {
+  --bg: #f5f7fa;
+  --surface: #ffffff;
+  --surface2: #f0f2f7;
+  --border: #d1d9e6;
+  --accent: #2563eb;
+  --accent2: #1d4ed8;
+  --danger: #dc2626;
+  --warn: #d97706;
+  --success: #16a34a;
+  --text: #1e293b;
+  --text-dim: #64748b;
+  --font: 'Noto Sans JP', sans-serif;
+  --mono: 'IBM Plex Mono', monospace;
+
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 14px;
+}
+.tenrec-wrap * { box-sizing: border-box; }
+
+#wpfooter { display: none; }
+
+/* ── ページ見出し ── */
+.tenrec-wrap .tenrec-page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 6px 0 18px;
+}
+.tenrec-wrap .tenrec-page-title {
+  font-size: 20px;
+  font-weight: 700;
+  margin: 0;
+  padding: 0;
+}
+.tenrec-wrap .tenrec-today { font-size: 12px; color: var(--text-dim); font-family: var(--mono); }
+
+/* ── カード ── */
+.tenrec-wrap .card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 20px;
+  margin: 0 0 16px;
+  max-width: none;
+  min-width: 0;
+  box-shadow: none;
+}
+.tenrec-wrap .card-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-dim);
+  letter-spacing: 0.08em;
+  margin-bottom: 16px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tenrec-wrap .section-title { padding: 0 0 10px; margin-bottom: 0; }
+.tenrec-wrap .daily-section { width: 100%; margin-bottom: 16px; }
+.tenrec-wrap .card-csv { border-color: #2a4a6b; }
+.tenrec-wrap .card-title-csv { color: #60a5fa; }
+
+/* ── フォーム ── */
+.tenrec-wrap .form-row { display: flex; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
+.tenrec-wrap .form-row-lookup { align-items: flex-end; gap: 8px; }
+.tenrec-wrap .form-group { display: flex; flex-direction: column; gap: 5px; flex: 1; min-width: 120px; }
+.tenrec-wrap .form-group-actions { justify-content: flex-end; flex-direction: row; align-items: flex-end; gap: 8px; }
+.tenrec-wrap .form-group label { font-size: 11px; color: var(--text-dim); letter-spacing: 0.05em; }
+.tenrec-wrap .form-group input,
+.tenrec-wrap .form-group select,
+.tenrec-wrap .form-group textarea,
+.tenrec-wrap .tenrec-month-input {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 10px;
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 13px;
+  line-height: normal;
+  min-height: 0;
+  max-width: none;
+  box-shadow: none;
+  outline: none;
+  transition: border-color 0.15s;
+}
+.tenrec-wrap .form-group select { padding-right: 24px; }
+.tenrec-wrap .form-group input:focus,
+.tenrec-wrap .form-group select:focus,
+.tenrec-wrap .form-group textarea:focus,
+.tenrec-wrap .tenrec-month-input:focus { border-color: var(--accent); box-shadow: none; }
+.tenrec-wrap .tenrec-month-input { font-size: 14px; padding: 8px 12px; }
+.tenrec-wrap .form-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 4px; }
+
+.tenrec-wrap .fg-w80 { max-width: 80px; min-width: 0; }
+.tenrec-wrap .fg-w90 { max-width: 90px; min-width: 0; }
+.tenrec-wrap .fg-w100 { max-width: 100px; min-width: 0; }
+.tenrec-wrap .fg-w160 { max-width: 160px; }
+.tenrec-wrap .fg-w180 { max-width: 180px; }
+.tenrec-wrap .fg-type { min-width: 160px; }
+.tenrec-wrap .fg-driver { flex: 1; min-width: 140px; }
+.tenrec-wrap .lookup-status { font-size: 11px; margin-left: 6px; color: var(--text-dim); }
+.tenrec-wrap .lookup-status.is-success { color: var(--success); }
+.tenrec-wrap .lookup-status.is-error { color: #ef4444; }
+
+/* ── ボタン ── */
+.tenrec-wrap .btn {
+  padding: 9px 18px;
+  border-radius: 6px;
+  border: none;
+  cursor: pointer;
+  font-family: var(--font);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: normal;
+  transition: all 0.15s;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  text-decoration: none;
+}
+.tenrec-wrap .btn-primary { background: var(--accent); color: #fff; }
+.tenrec-wrap .btn-primary:hover { background: #2563eb; color: #fff; }
+.tenrec-wrap .btn-secondary { background: var(--surface2); color: var(--text); border: 1px solid var(--border); }
+.tenrec-wrap .btn-secondary:hover { border-color: var(--accent); color: var(--accent2); }
+.tenrec-wrap .btn-danger { background: rgba(239, 68, 68, 0.15); color: var(--danger); border: 1px solid rgba(239, 68, 68, 0.3); }
+.tenrec-wrap .btn-danger:hover { background: rgba(239, 68, 68, 0.25); }
+.tenrec-wrap .btn-sm { padding: 5px 10px; font-size: 12px; }
+.tenrec-wrap .btn-gap { margin-right: 4px; }
+.tenrec-wrap .btn-file { cursor: pointer; }
+.tenrec-wrap .btn-file input[type="file"] { display: none; }
+
+/* ── テーブル ── */
+.tenrec-wrap .tbl-wrap { overflow-x: auto; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); }
+.tenrec-wrap table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.tenrec-wrap th {
+  background: var(--surface2);
+  color: var(--text-dim);
+  font-weight: 600;
+  text-align: left;
+  padding: 10px 12px;
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+.tenrec-wrap td {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+  vertical-align: middle;
+}
+.tenrec-wrap tr:last-child td { border-bottom: none; }
+.tenrec-wrap tr:hover td { background: rgba(37, 99, 235, 0.04); }
+.tenrec-wrap .td-mono { font-family: var(--mono); font-size: 12px; }
+.tenrec-wrap .td-center { text-align: center; }
+.tenrec-wrap .td-empty { text-align: center; color: var(--text-dim); }
+.tenrec-wrap .nowrap { white-space: nowrap; }
+
+/* ── 日毎点呼記録 ── */
+.tenrec-wrap .month-picker { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; flex-wrap: wrap; }
+.tenrec-wrap .month-picker-right { margin-left: auto; display: flex; gap: 8px; }
+
+.tenrec-wrap .date-header {
+  background: linear-gradient(135deg, var(--surface2), var(--surface));
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px 16px;
+  margin-bottom: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.tenrec-wrap .date-header .date-label { font-size: 18px; font-weight: 700; font-family: var(--mono); color: var(--accent2); }
+.tenrec-wrap .date-header .date-sub { font-size: 12px; color: var(--text-dim); }
+.tenrec-wrap .date-header-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* 運行記録の入力部品 */
+.tenrec-wrap .tenrec-sel {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text);
+  line-height: normal;
+  min-height: 0;
+  max-width: none;
+  box-shadow: none;
+  background-image: none;
+  -webkit-appearance: menulist;
+  appearance: auto;
+}
+.tenrec-wrap .tenrec-sel-manager { padding: 3px 6px; font-size: 13px; width: 160px; }
+.tenrec-wrap .tenrec-sel-entry { padding: 3px 4px; font-size: 12px; }
+.tenrec-wrap .tenrec-sel-entry.w110 { width: 110px; }
+.tenrec-wrap .tenrec-sel-entry.w90 { width: 90px; }
+.tenrec-wrap .tenrec-sel-method { padding: 3px 5px; font-size: 12px; width: 60px; }
+.tenrec-wrap .tenrec-sel-alco { padding: 2px 3px; font-size: 11px; width: 44px; border-radius: 3px; }
+.tenrec-wrap .tenrec-inp {
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  box-shadow: none;
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 12px;
+  min-height: 0;
+  outline: none;
+  padding: 2px 4px;
+}
+.tenrec-wrap .tenrec-inp-time { color: var(--text-dim); font-family: var(--mono); font-size: 11px; width: 80px; padding: 0; }
+.tenrec-wrap .tenrec-sel:disabled,
+.tenrec-wrap .tenrec-inp:disabled { color: var(--text); opacity: 1; cursor: default; }
+.tenrec-wrap .kakunin-cell {
+  display: block;
+  text-align: center;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+  min-width: 36px;
+  line-height: 1;
+}
+
+.tenrec-wrap .add-row-btn {
+  width: 100%;
+  padding: 8px;
+  background: rgba(37, 99, 235, 0.04);
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  color: var(--text-dim);
+  cursor: pointer;
+  font-family: var(--font);
+  font-size: 12px;
+  transition: all 0.15s;
+  margin-top: 6px;
+}
+.tenrec-wrap .add-row-btn:hover { border-color: var(--accent); color: var(--accent2); }
+
+/* ── リスト集計 ── */
+.tenrec-wrap .stats-bar { display: flex; gap: 12px; margin-bottom: 20px; flex-wrap: wrap; }
+.tenrec-wrap .stat-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px 18px;
+  flex: 1;
+  min-width: 120px;
+}
+.tenrec-wrap .stat-card .stat-num { font-size: 26px; font-weight: 700; font-family: var(--mono); color: var(--accent2); }
+.tenrec-wrap .stat-card .stat-label { font-size: 11px; color: var(--text-dim); margin-top: 2px; }
+
+/* ── 日常点検表 ── */
+.tenrec-wrap .inspect-actions { display: flex; gap: 8px; margin-bottom: 16px; }
+.tenrec-wrap .inspect-hint { color: var(--text-dim); font-size: 12px; margin-top: 6px; }
+.tenrec-wrap .inspect-footer { margin-top: 12px; }
+.tenrec-wrap .inspect-tbl td { font-size: 12px; }
+.tenrec-wrap .inspect-tbl .inspect-group-th { width: 120px; }
+.tenrec-wrap .inspect-tbl .inspect-day-th { min-width: 32px; text-align: center; }
+.tenrec-wrap .inspect-tbl .inspect-day-th.is-ran { color: #60a5fa; }
+.tenrec-wrap .inspect-tbl .inspect-group { font-weight: 600; vertical-align: middle; background: var(--surface2); }
+.tenrec-wrap .inspect-tbl .check-mark { text-align: center; font-size: 16px; user-select: none; padding: 4px; }
+.tenrec-wrap .inspect-tbl .check-mark.is-editable { cursor: pointer; }
+.tenrec-wrap .inspect-tbl .no-run { text-align: center; color: var(--border); }
+
+/* ── マスタ管理 ── */
+.tenrec-wrap .tab-bar { display: flex; gap: 4px; margin-bottom: 20px; border-bottom: 1px solid var(--border); }
+.tenrec-wrap .tab-btn {
+  padding: 8px 16px;
+  border-radius: 6px 6px 0 0;
+  border: 1px solid transparent;
+  border-bottom: none;
+  cursor: pointer;
+  font-family: var(--font);
+  font-size: 13px;
+  background: none;
+  color: var(--text-dim);
+  transition: all 0.15s;
+  position: relative;
+  bottom: -1px;
+}
+.tenrec-wrap .tab-btn.active { background: var(--surface); border-color: var(--border); border-bottom-color: var(--surface); color: var(--text); }
+.tenrec-wrap .tab-btn:hover:not(.active) { color: var(--text); }
+.tenrec-wrap .tab-content { display: none; }
+.tenrec-wrap .tab-content.active { display: block; }
+
+.tenrec-wrap .csv-actions { margin-bottom: 12px; }
+.tenrec-wrap .csv-actions .alert { margin-bottom: 10px; }
+.tenrec-wrap .csv-buttons { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.tenrec-wrap .csv-preview-head { margin-bottom: 10px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.tenrec-wrap .csv-preview-count { color: var(--success); font-size: 13px; }
+
+/* ── 通知・バッジ ── */
+.tenrec-wrap .alert { padding: 10px 14px; border-radius: 6px; font-size: 13px; margin-bottom: 12px; }
+.tenrec-wrap .alert-info { background: rgba(59, 130, 246, 0.1); border: 1px solid rgba(59, 130, 246, 0.3); color: var(--accent2); }
+.tenrec-wrap .alert-success { background: rgba(34, 197, 94, 0.1); border: 1px solid rgba(34, 197, 94, 0.3); color: var(--success); }
+.tenrec-wrap .alert-warn { background: rgba(245, 158, 11, 0.1); border: 1px solid rgba(245, 158, 11, 0.3); color: var(--warn); }
+.tenrec-wrap .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+.tenrec-wrap .badge-red { background: rgba(239, 68, 68, 0.2); color: #f87171; }
+.tenrec-wrap .badge-green { background: rgba(34, 197, 94, 0.2); color: #4ade80; }
+
+/* ── モーダル ── */
+.tenrec-wrap .modal-bg {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.45);
+  z-index: 100000;
+  align-items: center;
+  justify-content: center;
+}
+.tenrec-wrap .modal-bg.open { display: flex; }
+.tenrec-wrap .modal {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 24px;
+  width: 480px;
+  max-width: 95vw;
+}
+.tenrec-wrap .modal-narrow { width: 360px; }
+.tenrec-wrap .modal h3 { font-size: 16px; font-weight: 600; margin: 0 0 16px; }
+.tenrec-wrap .modal-msg { color: var(--text-dim); font-size: 13px; margin: 0 0 20px; }
+.tenrec-wrap .modal-field { margin-bottom: 16px; }
+.tenrec-wrap .modal-field input,
+.tenrec-wrap .modal-field select { width: 100%; }
+.tenrec-wrap .modal-actions { display: flex; gap: 10px; justify-content: flex-end; }
+
+/* ── 読み込み中（body 直下に作るため .tenrec-wrap の外） ── */
+#tenrec-loading {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 17, 23, 0.7);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  z-index: 100001;
+  font-size: 16px;
+  color: #60a5fa;
+}
