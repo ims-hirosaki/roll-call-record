@@ -57,12 +57,12 @@ class TENREC_Vehicle_Type {
     // ── AJAX ─────────────────────────────────────────────
 
     public static function ajax_get_list() {
-        TENREC_Ajax_Helper::verify( TENREC_CAP_VIEW );
+        TENREC_Ajax_Helper::verify( TENREC_Caps::cap( TENREC_Caps::VIEW ) );
         wp_send_json_success( self::get_list() );
     }
 
     public static function ajax_add() {
-        TENREC_Ajax_Helper::verify( TENREC_CAP_EDIT );
+        TENREC_Ajax_Helper::verify( TENREC_Caps::cap( TENREC_Caps::EDIT ) );
         $type = TENREC_Ajax_Helper::text_param( 'type' );
         if ( '' === $type ) {
             wp_send_json_error( array( 'message' => '形状名を入力してください。' ) );
@@ -71,7 +71,7 @@ class TENREC_Vehicle_Type {
     }
 
     public static function ajax_delete() {
-        TENREC_Ajax_Helper::verify( TENREC_CAP_EDIT );
+        TENREC_Ajax_Helper::verify( TENREC_Caps::cap( TENREC_Caps::EDIT ) );
         $type = TENREC_Ajax_Helper::text_param( 'type' );
         if ( '' === $type ) {
             wp_send_json_error( array( 'message' => '形状名を指定してください。' ) );

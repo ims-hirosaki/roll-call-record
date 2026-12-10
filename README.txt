@@ -1,5 +1,5 @@
 === 点呼記録システム ===
-Version: 2.0.0
+Version: 2.1.0
 
 == 概要 ==
 日毎の点呼記録簿・リスト集計・日常点検表・マスタ（執行者／車両）を管理する WordPress 管理画面プラグイン。
@@ -39,10 +39,11 @@ roll-call-record/
 └── README.txt
 
 == 画面と権限 ==
-権限はメインファイルの定数で指定している（現在は社内共通の権限を使用）。
-  TENREC_CAP_VIEW   = access_custom_plugins          … 閲覧（日毎点呼記録・リスト集計・日常点検表）
-  TENREC_CAP_EDIT   = edit_custom_plugins            … 入力・保存・削除、CSV 出力、マスタ管理
-  TENREC_CAP_MANAGE = manage_custom_plugin_settings  … 設定（現時点で該当機能なし）
+権限は includes/class-caps.php（TENREC_Caps）にまとめている。
+権限管理プラグイン（tanpopo-roles）が有効なときはツール専用の権限、ないときは今までの共通3権限で判定する。
+  閲覧 tenrec_view   （共通: access_custom_plugins）         … 日毎点呼記録・リスト集計・日常点検表の表示、印刷
+  編集 tenrec_edit   （共通: edit_custom_plugins）           … 入力・保存・削除、点検表のチェック、CSV 出力、マスタ管理
+  管理 tenrec_manage （共通: manage_custom_plugin_settings） … 設定（現時点で該当機能なし）
 閲覧のみのユーザーには入力欄・保存ボタン・CSV 出力を表示しない。
 
 == AJAX アクション（admin-ajax.php / nonce: tenrec_nonce） ==

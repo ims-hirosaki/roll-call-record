@@ -117,7 +117,7 @@ class TENREC_Daily {
 
     /** 期間の日次記録を取得 */
     public static function ajax_get_range() {
-        TENREC_Ajax_Helper::verify( TENREC_CAP_VIEW );
+        TENREC_Ajax_Helper::verify( TENREC_Caps::cap( TENREC_Caps::VIEW ) );
         $from = TENREC_Ajax_Helper::text_param( 'from', '00000000' );
         $to   = TENREC_Ajax_Helper::text_param( 'to', '99999999' );
         if ( ! self::is_ymd( $from ) || ! self::is_ymd( $to ) ) {
@@ -128,7 +128,7 @@ class TENREC_Daily {
 
     /** 1日分を取得（前日コピー用） */
     public static function ajax_get_one() {
-        TENREC_Ajax_Helper::verify( TENREC_CAP_VIEW );
+        TENREC_Ajax_Helper::verify( TENREC_Caps::cap( TENREC_Caps::VIEW ) );
         $ymd = TENREC_Ajax_Helper::text_param( 'ymd' );
         if ( ! self::is_ymd( $ymd ) ) {
             wp_send_json_error( array( 'message' => '日付形式が不正です(YYYYMMDD)' ) );
@@ -138,7 +138,7 @@ class TENREC_Daily {
 
     /** 1日分を保存 */
     public static function ajax_save() {
-        TENREC_Ajax_Helper::verify( TENREC_CAP_EDIT );
+        TENREC_Ajax_Helper::verify( TENREC_Caps::cap( TENREC_Caps::EDIT ) );
         $ymd = TENREC_Ajax_Helper::text_param( 'ymd' );
         if ( ! self::is_ymd( $ymd ) ) {
             wp_send_json_error( array( 'message' => '日付形式が不正です(YYYYMMDD)' ) );
@@ -158,7 +158,7 @@ class TENREC_Daily {
 
     /** 1日分を削除（クリア） */
     public static function ajax_delete() {
-        TENREC_Ajax_Helper::verify( TENREC_CAP_EDIT );
+        TENREC_Ajax_Helper::verify( TENREC_Caps::cap( TENREC_Caps::EDIT ) );
         $ymd = TENREC_Ajax_Helper::text_param( 'ymd' );
         if ( ! self::is_ymd( $ymd ) ) {
             wp_send_json_error( array( 'message' => '日付形式が不正です(YYYYMMDD)' ) );

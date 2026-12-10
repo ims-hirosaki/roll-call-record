@@ -219,6 +219,19 @@
 .tenrec-wrap .tenrec-inp-time { color: var(--text-dim); font-family: var(--mono); font-size: 11px; width: 80px; padding: 0; }
 .tenrec-wrap .tenrec-sel:disabled,
 .tenrec-wrap .tenrec-inp:disabled { color: var(--text); opacity: 1; cursor: default; }
+/* 閲覧のみ：プルダウンの矢印を消し、値だけを文字として見せる */
+.tenrec-wrap .tenrec-sel:disabled,
+.tenrec-wrap .form-group select:disabled {
+  -webkit-appearance: none;
+  appearance: none;
+  background-image: none;
+  background-color: transparent;
+  border-color: transparent;
+  color: var(--text);
+  opacity: 1;
+  cursor: default;
+}
+.tenrec-wrap .tenrec-inp:disabled { border-bottom-color: transparent; }
 .tenrec-wrap .kakunin-cell {
   display: block;
   text-align: center;

@@ -58,12 +58,12 @@ class TENREC_Exec {
     // ── AJAX ─────────────────────────────────────────────
 
     public static function ajax_get_list() {
-        TENREC_Ajax_Helper::verify( TENREC_CAP_VIEW );
+        TENREC_Ajax_Helper::verify( TENREC_Caps::cap( TENREC_Caps::VIEW ) );
         wp_send_json_success( self::get_list() );
     }
 
     public static function ajax_save() {
-        TENREC_Ajax_Helper::verify( TENREC_CAP_EDIT );
+        TENREC_Ajax_Helper::verify( TENREC_Caps::cap( TENREC_Caps::EDIT ) );
         $data = array(
             'name'  => TENREC_Ajax_Helper::text_param( 'name' ),
             'day'   => TENREC_Ajax_Helper::text_param( 'day', '全日' ),
@@ -81,7 +81,7 @@ class TENREC_Exec {
     }
 
     public static function ajax_delete() {
-        TENREC_Ajax_Helper::verify( TENREC_CAP_EDIT );
+        TENREC_Ajax_Helper::verify( TENREC_Caps::cap( TENREC_Caps::EDIT ) );
         $id = isset( $_POST['id'] ) ? (int) $_POST['id'] : 0;
         if ( $id <= 0 ) {
             wp_send_json_error( array( 'message' => '無効な ID です。' ) );
