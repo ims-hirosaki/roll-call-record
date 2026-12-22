@@ -397,3 +397,17 @@
   font-size: 16px;
   color: #60a5fa;
 }
+
+/* ── 社員一覧（未入力の行・休み） ── */
+.tenrec-wrap #entry-table tr.is-draft td { background: #f8fafc; }
+.tenrec-wrap #entry-table tr.is-off td { background: #e2e8f0; opacity: .7; }
+.tenrec-wrap .aff-cell { white-space: nowrap; font-size: 12px; }
+.tenrec-wrap .btn-off { white-space: nowrap; }
+.tenrec-wrap .row-count { margin: 0 12px; font-weight: 400; font-size: 12px; color: var(--text-dim); }
+/* 人数が多くても、見出しと氏名が見えたままになるようにする */
+.tenrec-wrap .entry-wrap { max-height: 78vh; overflow: auto; }
+.tenrec-wrap #entry-table thead { position: sticky; top: 0; z-index: 3; }
+.tenrec-wrap #entry-table .col-driver { position: sticky; left: 0; z-index: 2; }
+.tenrec-wrap #entry-table td.col-driver { background: var(--surface); box-shadow: 1px 0 0 var(--border), inset 0 -1px 0 var(--border); }
+.tenrec-wrap #entry-table tr.is-draft td.col-driver { background: #f8fafc; }
+.tenrec-wrap #entry-table tr.is-off td.col-driver { background: #e2e8f0; opacity: 1; }

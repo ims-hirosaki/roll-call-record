@@ -12,7 +12,7 @@ class TENREC_Employee {
     /**
      * 全社員（退職者を含む）。テーブルがなければ空配列。
      *
-     * @return array [ [ id, code, crew, name, active ], ... ]
+     * @return array [ [ id, code, crew, name, active, aff, affSort ], ... ]（aff = 所属名）
      */
     public static function all() {
         global $wpdb;
@@ -24,17 +24,35 @@ class TENREC_Employee {
         if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table ) ) ) !== $table ) {
             return self::$cache;
         }
-        $rows = $wpdb->get_results( "SELECT id, employee_code, crew_code, name, is_active FROM {$table} ORDER BY employee_code, id", ARRAY_A );
+        $rows = $wpdb->get_results( "SELECT * FROM {$table} ORDER BY employee_code, id", ARRAY_A );
+        $affs = self::affiliations();
         foreach ( (array) $rows as $r ) {
+            $aff           = $affs[ (int) ( $r['affiliation_id'] ?? 0 ) ] ?? array( '', 9999 );
             self::$cache[] = array(
-                'id'     => (int) $r['id'],
-                'code'   => (string) $r['employee_code'],
-                'crew'   => (string) $r['crew_code'],
-                'name'   => trim( (string) $r['name'] ),
-                'active' => (int) $r['is_active'] === 1,
+                'id'      => (int) $r['id'],
+                'code'    => (string) $r['employee_code'],
+                'crew'    => (string) $r['crew_code'],
+                'name'    => trim( (string) $r['name'] ),
+                'active'  => (int) $r['is_active'] === 1,
+                'aff'     => $aff[0],
+                'affSort' => $aff[1],
             );
         }
         return self::$cache;
+    }
+
+    /** 所属 [ id => [ 名前, 並び順 ] ]。テーブルがなければ空 */
+    private static function affiliations() {
+        global $wpdb;
+        $table = $wpdb->prefix . 'mst_affiliation';
+        if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table ) ) ) !== $table ) {
+            return array();
+        }
+        $out = array();
+        foreach ( (array) $wpdb->get_results( "SELECT id, name FROM {$table} ORDER BY sort_order, id", ARRAY_A ) as $i => $r ) {
+            $out[ (int) $r['id'] ] = array( (string) $r['name'], $i );
+        }
+        return $out;
     }
 
     /** @return array|null */
