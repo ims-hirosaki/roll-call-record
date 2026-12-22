@@ -283,6 +283,45 @@
 .tenrec-wrap .inspect-tbl .check-mark.is-editable { cursor: pointer; }
 .tenrec-wrap .inspect-tbl .no-run { text-align: center; color: var(--border); }
 
+/* ── 日毎点呼記録：保存状況・確認事項・実施日 ── */
+.tenrec-wrap .tenrec-inline-field { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-dim); }
+.tenrec-wrap .save-status {
+  position: sticky;
+  top: 32px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  width: fit-content;
+  max-width: 100%;
+  margin-bottom: 8px;
+  padding: 4px 12px;
+  border-radius: 6px;
+  font-size: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+.tenrec-wrap .save-status[hidden] { display: none; }
+.tenrec-wrap .save-status.is-ok { color: #15803d; }
+.tenrec-wrap .save-status.is-error { background: #fef2f2; border-color: #dc2626; color: #991b1b; font-size: 13px; padding: 10px 14px; }
+.tenrec-wrap .check-panel { padding: 10px 14px; border-radius: 6px; font-size: 13px; margin-bottom: 12px; border: 1px solid; }
+.tenrec-wrap .check-panel.is-ok { background: #f0fdf4; border-color: #86efac; color: #166534; }
+.tenrec-wrap .check-panel.is-ng { background: #fffbeb; border-color: #f59e0b; color: #78350f; }
+.tenrec-wrap .check-panel ul { margin: 6px 0 0; padding-left: 18px; list-style: disc; }
+.tenrec-wrap .check-panel li { margin: 2px 0; }
+.tenrec-wrap .check-panel li.is-critical { color: #b91c1c; }
+.tenrec-wrap .check-panel li.is-waiting { color: #64748b; }
+.tenrec-wrap .tenrec-sel-entry.w70 { width: 70px; }
+.tenrec-wrap .tenrec-sel-entry.w140 { width: 140px; }
+.tenrec-wrap .tenrec-sel-day { display: block; margin-top: 2px; padding: 1px 2px; font-size: 11px; width: 92px; }
+.tenrec-wrap .tenrec-sel-day.is-next { background-color: #ede9fe; border-color: #8b5cf6; color: #5b21b6; font-weight: 700; }
+.tenrec-wrap .tenrec-sel.is-unset { background-color: #fef3c7; border-color: #f59e0b; color: #78350f; }
+.tenrec-wrap .tenrec-prewrap { white-space: pre-line; }
+.tenrec-wrap .modal.modal-wide { width: 1000px; }
+.tenrec-wrap .history-wrap { max-height: 60vh; overflow: auto; margin-bottom: 16px; }
+.tenrec-wrap .modal-field input.is-invalid { border-color: #dc2626; }
+
 /* ── マスタ管理 ── */
 .tenrec-wrap .tab-bar { display: flex; gap: 4px; margin-bottom: 20px; border-bottom: 1px solid var(--border); }
 .tenrec-wrap .tab-btn {

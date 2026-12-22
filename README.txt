@@ -1,10 +1,18 @@
 === 点呼記録システム ===
-Version: 2.1.0
+Version: 2.2.0
 
 == 概要 ==
 日毎の点呼記録簿・リスト集計・日常点検表・マスタ（執行者／車両）を管理する WordPress 管理画面プラグイン。
 v2.0.0 で他の社内プラグインと同じ構成（includes/ のクラス + admin-ajax + 画面ごとのサブメニュー）に作り直した。
-機能・DB テーブル・保存データの形式は v1 から変更していない。
+v2.2.0 で、勤怠計算の元データとして使えるように入力と保存を改修した（要件は attendance-manager の docs/v7-web-requirements.md、RC-01～11）。
+  ・点呼を実施した日（当日・翌日…）、社員コード、拠点を記録する
+  ・変更した項目だけを保存し、ほかの人の変更と食い違えば確認を出す。保存できなければ画面に表示する
+  ・訂正履歴（wp_tenrec_history）を残し、削除・クリアした行を復元できる
+  ・時刻のもれ・重なりなどを「確認が必要な記録」に表示する
+
+== 更新時の注意 ==
+v2.1 以前の画面を開いたままだと保存できない（古い画面には保存エラーが表示されない）。
+配置後は、全員に画面の再読み込みを案内すること。
 
 == デプロイ ==
 main への push で GitHub Actions（.github/workflows/deploy.yml）が XSERVER に FTP 配置する。
@@ -22,7 +30,10 @@ roll-call-record/
 ├── includes/
 │   ├── class-db-install.php       ← テーブル作成・更新
 │   ├── class-ajax-helper.php      ← nonce・権限チェック、パラメータ取得
-│   ├── class-daily.php            ← 日次点呼記録（wp_tenrec_daily）
+│   ├── class-daily.php            ← 日次点呼記録（wp_tenrec_daily）の読み取り・保存
+│   ├── class-employee.php         ← 社員マスタ（wp_emp_master）の読み取り
+│   ├── class-frame.php            ← 点呼から勤務枠を作る・確認事項の検出
+│   ├── class-history.php          ← 訂正履歴（wp_tenrec_history）
 │   ├── class-exec.php             ← 執行者マスタ（wp_tenrec_execs）
 │   ├── class-vehicle.php          ← 車両マスタ（wp_tenrec_vehicles）・社員マスタ照会
 │   └── class-vehicle-type.php     ← 車種リスト（option: tenrec_vehicle_types）
@@ -36,6 +47,7 @@ roll-call-record/
 │   └── assets/
 │       ├── admin.js
 │       └── admin.css
+├── tests/frame-regression.php     ← 勤務枠の回帰テスト（php tests/frame-regression.php）
 └── README.txt
 
 == 画面と権限 ==
@@ -49,9 +61,12 @@ roll-call-record/
 == AJAX アクション（admin-ajax.php / nonce: tenrec_nonce） ==
 閲覧権限:
   tenrec_daily_get_range（from, to: YYYYMMDD）/ tenrec_daily_get_one（ymd）
+  tenrec_daily_history（ymd）/ tenrec_daily_check（ymd）/ tenrec_employee_get_list
   tenrec_exec_get_list / tenrec_vehicle_get_list / tenrec_vehicle_type_get
 編集権限:
-  tenrec_daily_save / tenrec_daily_delete
+  tenrec_daily_save_row / tenrec_daily_save_staff / tenrec_daily_delete_row
+  tenrec_daily_clear / tenrec_daily_copy_prev / tenrec_daily_restore
+  （tenrec_daily_save / tenrec_daily_delete は v2.1 以前の画面用。常にエラーを返す）
   tenrec_exec_save / tenrec_exec_delete
   tenrec_vehicle_save / tenrec_vehicle_delete / tenrec_vehicle_bulk（CSV 取込）
   tenrec_lookup_employee（社員コード → 氏名・電話）
@@ -59,4 +74,9 @@ roll-call-record/
 
 == 他プラグインとの関係 ==
 wp_tenrec_daily の entries（JSON）は勤怠管理プラグイン（attendance-manager）が読み込む。
-カラム構成・entries の形式を変える場合は勤怠管理側の対応が必要。
+カラム構成・entries の既存項目を変える場合は勤怠管理側の対応が必要（項目の追加は可）。
+勤怠管理が今使っているのは運転者名（driver）だけ。点呼時刻は g1_time という名前で読もうとしているが、
+この画面が保存する名前は g1Time なので使われていない。g1_time を追加すると現行の勤怠の数字が変わるため、追加しないこと。
+勤務枠は tenrec_get_work_frames( $from, $to, $employee_id ) で取得できる。
+
+拠点の選択肢は option: tenrec_bases（初期値 本社・札幌・熊本）。

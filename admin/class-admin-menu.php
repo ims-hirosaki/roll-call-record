@@ -24,8 +24,17 @@ class TENREC_Admin_Menu {
         $actions = array(
             'tenrec_daily_get_range'      => array( 'TENREC_Daily', 'ajax_get_range' ),
             'tenrec_daily_get_one'        => array( 'TENREC_Daily', 'ajax_get_one' ),
-            'tenrec_daily_save'           => array( 'TENREC_Daily', 'ajax_save' ),
-            'tenrec_daily_delete'         => array( 'TENREC_Daily', 'ajax_delete' ),
+            'tenrec_daily_save'           => array( 'TENREC_Daily', 'ajax_old_client' ),
+            'tenrec_daily_delete'         => array( 'TENREC_Daily', 'ajax_old_client' ),
+            'tenrec_daily_save_row'       => array( 'TENREC_Daily', 'ajax_save_row' ),
+            'tenrec_daily_save_staff'     => array( 'TENREC_Daily', 'ajax_save_staff' ),
+            'tenrec_daily_delete_row'     => array( 'TENREC_Daily', 'ajax_delete_row' ),
+            'tenrec_daily_clear'          => array( 'TENREC_Daily', 'ajax_clear' ),
+            'tenrec_daily_copy_prev'      => array( 'TENREC_Daily', 'ajax_copy_prev' ),
+            'tenrec_daily_restore'        => array( 'TENREC_Daily', 'ajax_restore' ),
+            'tenrec_daily_history'        => array( 'TENREC_History', 'ajax_get_day' ),
+            'tenrec_daily_check'          => array( 'TENREC_Frame', 'ajax_check' ),
+            'tenrec_employee_get_list'    => array( 'TENREC_Employee', 'ajax_get_list' ),
             'tenrec_exec_get_list'        => array( 'TENREC_Exec', 'ajax_get_list' ),
             'tenrec_exec_save'            => array( 'TENREC_Exec', 'ajax_save' ),
             'tenrec_exec_delete'          => array( 'TENREC_Exec', 'ajax_delete' ),
@@ -90,6 +99,8 @@ class TENREC_Admin_Menu {
             'nonce'   => wp_create_nonce( TENREC_Ajax_Helper::NONCE_ACTION ),
             'page'    => $def[2],
             'canEdit' => TENREC_Caps::can( TENREC_Caps::EDIT ),
+            'bases'   => TENREC_Daily::bases(),
+            'today'   => current_time( 'Ymd' ),
         ) );
     }
 
