@@ -43,4 +43,15 @@ class TENREC_Ajax_Helper {
         }
         return sanitize_text_field( wp_unslash( $_POST[ $key ] ) );
     }
+
+    /**
+     * POST の ymd（YYYYMMDD）を取得する。存在しない日付ならエラーを返して終了する。
+     */
+    public static function ymd_param( $key = 'ymd' ) {
+        $ymd = self::text_param( $key );
+        if ( ! preg_match( '/^(\d{4})(\d{2})(\d{2})$/', $ymd, $m ) || ! checkdate( (int) $m[2], (int) $m[3], (int) $m[1] ) ) {
+            wp_send_json_error( array( 'message' => '日付形式が不正です(YYYYMMDD)' ) );
+        }
+        return $ymd;
+    }
 }

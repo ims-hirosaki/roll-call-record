@@ -10,25 +10,29 @@
         <button type="button" class="btn btn-primary" id="btn-load-month">📅 月を選択</button>
         <button type="button" class="btn btn-secondary" id="btn-prev-day">◀ 前日</button>
         <button type="button" class="btn btn-secondary" id="btn-next-day">翌日 ▶</button>
+        <label class="tenrec-inline-field">拠点
+            <select id="base-select">
+                <option value="">全拠点</option>
+                <?php foreach ( TENREC_Daily::bases() as $base ) : ?>
+                    <option value="<?php echo esc_attr( $base ); ?>"><?php echo esc_html( $base ); ?></option>
+                <?php endforeach; ?>
+            </select>
+        </label>
         <div class="month-picker-right">
+            <label class="tenrec-inline-field">翌日の点呼
+                <select id="print-mode" title="日をまたいだ点呼を、どちらの日の表に印刷するか">
+                    <option value="start">始業日の表に印刷</option>
+                    <option value="actual">実施日の表に印刷</option>
+                </select>
+            </label>
             <button type="button" class="btn btn-secondary" id="btn-print-daily">🖨️ 日次印刷</button>
             <button type="button" class="btn btn-secondary" id="btn-print-month-open">📄 月次印刷</button>
         </div>
     </div>
 
+    <div id="save-status" class="save-status" role="status" aria-live="polite"<?php echo TENREC_Caps::can( TENREC_Caps::EDIT ) ? '' : ' hidden'; ?>></div>
+    <div id="daily-notice" class="alert alert-warn" role="alert" style="display:none"></div>
     <div id="daily-content"></div>
-
-    <!-- 確認モーダル -->
-    <div class="modal-bg" id="modal">
-        <div class="modal">
-            <h3 id="modal-title"></h3>
-            <p id="modal-msg" class="modal-msg"></p>
-            <div class="modal-actions">
-                <button type="button" class="btn btn-secondary" id="modal-cancel">キャンセル</button>
-                <button type="button" class="btn btn-primary" id="modal-ok">OK</button>
-            </div>
-        </div>
-    </div>
 
     <!-- 月次印刷モーダル -->
     <div class="modal-bg" id="print-month-modal">

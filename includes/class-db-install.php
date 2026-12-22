@@ -7,7 +7,7 @@ if ( ! defined( 'ABSPATH' ) ) exit;
 class TENREC_DB_Install {
 
     /** スキーマのバージョン（テーブル構造を変えたときだけ上げる） */
-    const DB_VERSION = '1.0.0';
+    const DB_VERSION = '1.1.0';
 
     public static function install() {
         global $wpdb;
@@ -57,7 +57,25 @@ class TENREC_DB_Install {
             PRIMARY KEY (id)
         ) {$charset};";
 
+        // 訂正履歴（追記のみ）
+        $history     = $wpdb->prefix . TENREC_TABLE_HISTORY;
+        $sql_history = "CREATE TABLE IF NOT EXISTS {$history} (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            ymd CHAR(8) NOT NULL,
+            rid VARCHAR(40) NOT NULL DEFAULT '',
+            action VARCHAR(20) NOT NULL,
+            before_json LONGTEXT,
+            after_json LONGTEXT,
+            reason VARCHAR(255) NOT NULL DEFAULT '',
+            user_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
+            user_name VARCHAR(250) NOT NULL DEFAULT '',
+            created_at DATETIME NOT NULL,
+            PRIMARY KEY (id),
+            KEY ymd (ymd)
+        ) {$charset};";
+
         require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+        dbDelta( $sql_history );
         dbDelta( $sql_daily );
         dbDelta( $sql_execs );
         dbDelta( $sql_vehicles );
@@ -72,6 +90,11 @@ class TENREC_DB_Install {
         }
         if ( ! in_array( 'helper2', $cols, true ) ) {
             $wpdb->query( "ALTER TABLE {$daily} ADD COLUMN helper2 VARCHAR(100) DEFAULT '' AFTER helper" );
+        }
+
+        // 履歴を残せない状態で完了扱いにしない（次に管理画面を開いたときに再実行される）
+        if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $history ) ) ) !== $history ) {
+            return;
         }
 
         update_option( 'tenrec_db_version', self::DB_VERSION );

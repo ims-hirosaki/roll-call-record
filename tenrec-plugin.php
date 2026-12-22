@@ -2,7 +2,7 @@
 /**
  * Plugin Name: 点呼記録システム
  * Description: 有限会社たんぽぽ運送 — 点呼記録・日常点検表・執行者／車両マスタの管理
- * Version:     2.1.0
+ * Version:     2.2.0
  * Author:      たんぽぽ運送システム
  * Text Domain: tenrec
  *
@@ -14,22 +14,26 @@
 if ( ! defined( 'ABSPATH' ) ) exit;
 
 // ── 定数 ─────────────────────────────────────────────
-define( 'TENREC_VERSION',    '2.1.0' );
+define( 'TENREC_VERSION',    '2.2.0' );
 define( 'TENREC_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'TENREC_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 
 // テーブル名（プレフィックスは $wpdb->prefix で付与）
 // ※ wp_tenrec_daily は attendance-manager（勤怠管理）も読み取っているため、
-//   テーブル構造と entries の JSON 形式は変えないこと。
+//   既存の列と entries の既存項目（driver、g1Time など）は変えないこと。項目の追加は可。
 define( 'TENREC_TABLE_DAILY',    'tenrec_daily' );
 define( 'TENREC_TABLE_EXECS',    'tenrec_execs' );
 define( 'TENREC_TABLE_VEHICLES', 'tenrec_vehicles' );
+define( 'TENREC_TABLE_HISTORY',  'tenrec_history' );
 
 // ── 依存ファイル読み込み ──────────────────────────────
 require_once TENREC_PLUGIN_DIR . 'includes/class-caps.php';
 require_once TENREC_PLUGIN_DIR . 'includes/class-db-install.php';
 require_once TENREC_PLUGIN_DIR . 'includes/class-ajax-helper.php';
+require_once TENREC_PLUGIN_DIR . 'includes/class-employee.php';
+require_once TENREC_PLUGIN_DIR . 'includes/class-history.php';
 require_once TENREC_PLUGIN_DIR . 'includes/class-daily.php';
+require_once TENREC_PLUGIN_DIR . 'includes/class-frame.php';
 require_once TENREC_PLUGIN_DIR . 'includes/class-exec.php';
 require_once TENREC_PLUGIN_DIR . 'includes/class-vehicle.php';
 require_once TENREC_PLUGIN_DIR . 'includes/class-vehicle-type.php';
@@ -43,3 +47,16 @@ add_action( 'admin_init', array( 'TENREC_DB_Install', 'maybe_upgrade' ) );
 
 // 権限管理（tanpopo-roles）に、ツール専用の権限へ切り替え済みであることを知らせる
 add_filter( 'tanpopo_roles_ready_tools', array( 'TENREC_Caps', 'register_ready' ) );
+
+/**
+ * 【公開関数】期間内の勤務枠を返す。勤怠管理など、ほかのプラグインから使う。
+ * 時刻は稼働日の0時からの分数（start_min / end_min）と日時（start_at / end_at）の両方で返す。
+ * issues に level = critical があるものは、確定した勤務として扱わないこと。
+ *
+ * @param string   $from        稼働日 YYYYMMDD
+ * @param string   $to          稼働日 YYYYMMDD
+ * @param int|null $employee_id wp_emp_master.id（省略時は全員）
+ */
+function tenrec_get_work_frames( $from, $to, $employee_id = null ) {
+    return TENREC_Frame::get( $from, $to, $employee_id );
+}

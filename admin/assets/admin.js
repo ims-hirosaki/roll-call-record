@@ -36,8 +36,12 @@
       fd.append(k, typeof v === 'object' ? JSON.stringify(v) : String(v));
     });
 
-    const res = await fetch(D.ajaxUrl, { method: 'POST', body: fd, credentials: 'same-origin' });
-    let json;
+    let res, json;
+    try {
+      res = await fetch(D.ajaxUrl, { method: 'POST', body: fd, credentials: 'same-origin' });
+    } catch (e) {
+      throw new Error('サーバーに接続できません。通信状態を確認してください。');
+    }
     try {
       json = await res.json();
     } catch (e) {
@@ -47,6 +51,7 @@
       const data = (json && json.data) || {};
       const err = new Error(data.message || (json === -1 ? 'セッションの有効期限が切れました。ページを再読み込みしてください。' : '処理に失敗しました。'));
       err.code = data.code || '';
+      err.detail = data.detail || null;
       throw err;
     }
     return json.data;
@@ -111,7 +116,7 @@
   // ============================================================
   // データ（画面内で保持）
   // ============================================================
-  let dailyData = {};          // { YYYYMMDD: { supervisor, manager, manager2, helper, helper2, entries:[...] } }
+  let dailyData = {};          // { YYYYMMDD: { supervisor, manager, manager2, helper, helper2, entries:[...], updatedAt } }
   const loadedMonths = new Set();
   let execMaster = [];
   let vehicleMaster = [];
@@ -124,36 +129,24 @@
     const to = ymStr + String(getDaysInMonth(y, m)).padStart(2, '0');
     try {
       const data = await ajax('tenrec_daily_get_range', { from, to });
-      Object.assign(dailyData, data || {});
+      // 保存待ちの入力がある日は上書きしない
+      const pending = new Set(saver.queue.map(q => q.ymd));
+      Object.entries(data || {}).forEach(([ymd, day]) => { if (!pending.has(ymd)) dailyData[ymd] = day; });
       loadedMonths.add(ymStr);
+      return true;
     } catch (e) {
-      console.error('月次データ読み込みエラー:', e);
+      alert('データの読み込みに失敗しました。' + e.message);
+      return false;
     }
   }
 
   /** 未取得の月なら取得する */
   async function ensureMonthLoaded(ymStr) {
-    if (loadedMonths.has(ymStr)) return;
+    if (loadedMonths.has(ymStr)) return true;
     showLoading(true);
-    await loadMonthData(ymStr);
+    const ok = await loadMonthData(ymStr);
     showLoading(false);
-  }
-
-  /** 1日分を保存 */
-  async function saveDailyData(ymd) {
-    if (!CAN_EDIT || !ymd) return;
-    const day = dailyData[ymd];
-    if (!day) return;
-    try {
-      await ajax('tenrec_daily_save', {
-        ymd,
-        supervisor: day.supervisor, manager: day.manager, manager2: day.manager2,
-        helper: day.helper, helper2: day.helper2,
-        entries: day.entries
-      });
-    } catch (e) {
-      console.error('保存エラー:', e);
-    }
+    return ok;
   }
 
   // ── マスタからの選択肢 ──
@@ -161,6 +154,8 @@
     return [v.bureau, v.classNo, v.usage, v.num].filter(Boolean).join(' ');
   }
   function optionsHTML(values, selected) {
+    // マスタから消えた値も、記録に残っていれば表示する
+    if (selected && !values.includes(selected)) values = [...values, selected];
     return ['', ...values].map(v =>
       `<option value="${esc(v)}" ${v === selected ? 'selected' : ''}>${v ? esc(v) : '— 選択 —'}</option>`
     ).join('');
@@ -179,6 +174,8 @@
   // 日毎点呼記録
   // ============================================================
   const PFXS = ['g1', 'g2', 'g3', 'g4', 'g5', 'g6', 'g7'];
+  const MAX_DAY = 7;           // 「○日後」の上限（サーバー側 TENREC_Frame::MAX_DAY と同じ）
+  const INITIAL_ROWS = 10;     // 画面に用意しておく行数
 
   /** 7回分の点呼の見出し定義（画面・印刷共通） */
   const GROUPS = [
@@ -195,40 +192,272 @@
     green: { head: '#15803d', light: '#dcfce7', text: '#14532d' },
     red: { head: '#b91c1c', light: '#fee2e2', text: '#7f1d1d' },
   };
-
-  /** 新しい運行記録 1 行 */
-  function emptyEntry() {
-    const e = { car: '', driver: '', dest: '' };
-    PFXS.forEach(p => {
-      e[p + 'Method'] = ''; e[p + 'Alco'] = '有'; e[p + 'AlcoVal'] = '0';
-      e[p + 'Kakunin'] = ''; e[p + 'Time'] = ''; e[p + 'Exec'] = '';
-    });
-    e.note = '';
-    return e;
-  }
-
-  const METHOD_TO_KAKUNIN = {};
-  const TIME_TO_EXEC = {};
-  PFXS.forEach(p => {
-    METHOD_TO_KAKUNIN[p + 'Method'] = p + 'Kakunin';
-    TIME_TO_EXEC[p + 'Time'] = p + 'Exec';
-  });
+  const STAFF_LABELS = { supervisor: '統括管理者', manager: '運行管理者', manager2: '運行管理者②', helper: '補助者', helper2: '補助者②' };
 
   let currentDate = dateToYMD(new Date());
+  let currentBase = '';        // 表示中の拠点（空 = 全拠点）
+
+  /** 項目の今の値（以前のデータで項目がなければ空文字） */
+  function val(entry, field) {
+    const v = entry[field];
+    return v === undefined || v === null ? '' : String(v);
+  }
+
+  function newRid() {
+    const a = new Uint8Array(12);
+    crypto.getRandomValues(a);
+    return 'r' + [...a].map(b => b.toString(16).padStart(2, '0')).join('');
+  }
+
+  /** 新しい運行記録 1 行（サーバー側 TENREC_Daily::empty_entry と同じ内容にすること）。_local = まだ保存していない行 */
+  function emptyEntry() {
+    const e = { rid: newRid(), _local: true, car: '', driver: '', dest: '' };
+    PFXS.forEach(p => {
+      e[p + 'Method'] = ''; e[p + 'Alco'] = '有'; e[p + 'AlcoVal'] = '0';
+      e[p + 'Kakunin'] = ''; e[p + 'Time'] = ''; e[p + 'Exec'] = ''; e[p + 'Day'] = '';
+    });
+    e.note = ''; e.empId = ''; e.empCode = ''; e.base = '';
+    return e;
+  }
 
   function getOrCreateDay(ymd) {
     if (!dailyData[ymd]) {
       dailyData[ymd] = { supervisor: '', manager: '', manager2: '', helper: '', helper2: '', entries: [] };
     }
-    // 旧データ互換
-    const d = dailyData[ymd];
-    if (d.supervisor === undefined) d.supervisor = '';
-    if (d.manager2 === undefined) d.manager2 = '';
-    if (d.helper2 === undefined) d.helper2 = '';
-    if (!Array.isArray(d.entries)) d.entries = [];
-    return d;
+    return dailyData[ymd];
+  }
+  function findEntry(ymd, rid) {
+    return getOrCreateDay(ymd).entries.find(e => e.rid === rid);
   }
 
+  // ── 実施日（稼働日から何日後か） ──
+  function shiftYmd(ymd, days) {
+    const d = ymdToDate(ymd);
+    d.setDate(d.getDate() + days);
+    return dateToYMD(d);
+  }
+  function mdLabel(ymd) {
+    return Number(ymd.slice(4, 6)) + '/' + Number(ymd.slice(6, 8));
+  }
+  function dayName(n) {
+    return ['当日', '翌日', '翌々日'][n] || n + '日後';
+  }
+  /** 稼働日の0時からの分数。未入力なら null */
+  function pointMinutes(entry, p) {
+    const m = /^(\d{1,2}):(\d{2})/.exec(val(entry, p + 'Time'));
+    return m ? (Number(val(entry, p + 'Day')) || 0) * 1440 + Number(m[1]) * 60 + Number(m[2]) : null;
+  }
+  /** 26:30 形式 */
+  function hm(min) {
+    return min === null ? '' : String(Math.floor(min / 60)).padStart(2, '0') + ':' + String(min % 60).padStart(2, '0');
+  }
+
+  // ── ダイアログ ──
+  /**
+   * @param {{title, message, buttons:[value,label,class][], input?:string}} o input を指定すると入力欄を出す
+   * @returns {Promise<{value, text}>} 閉じた場合の value は最初のボタンの値
+   */
+  function dialog(o) {
+    return new Promise(resolve => {
+      const bg = document.createElement('div');
+      bg.className = 'modal-bg open';
+      bg.innerHTML = `<div class="modal" role="dialog" aria-modal="true">
+        <h3>${esc(o.title)}</h3><p class="modal-msg tenrec-prewrap">${esc(o.message)}</p>
+        ${o.input ? `<div class="form-group modal-field"><label for="tenrec-dialog-input">${esc(o.input)}</label><input type="text" id="tenrec-dialog-input" maxlength="200"></div>` : ''}
+        <div class="modal-actions">${o.buttons.map(([, label, cls], i) => `<button type="button" class="btn ${cls}" data-i="${i}">${esc(label)}</button>`).join('')}</div></div>`;
+      const input = bg.querySelector('input');
+      const close = i => { bg.remove(); resolve({ value: o.buttons[i][0], text: input ? input.value.trim() : '' }); };
+      bg.addEventListener('click', ev => {
+        if (ev.target.dataset.i === undefined) return;
+        const i = Number(ev.target.dataset.i);
+        if (i > 0 && input && !input.value.trim()) { input.focus(); input.classList.add('is-invalid'); return; }
+        close(i);
+      });
+      bg.addEventListener('keydown', ev => { if (ev.key === 'Escape') close(0); });
+      document.querySelector('.tenrec-wrap').appendChild(bg);
+      (input || bg.querySelector('.modal-actions button:last-child')).focus();
+    });
+  }
+
+  /** 理由を入力してもらう。取り消したら null */
+  async function askReason(title, message) {
+    const r = await dialog({ title, message, input: '理由（必須）', buttons: [['', 'キャンセル', 'btn-secondary'], ['ok', 'OK', 'btn-primary']] });
+    return r.value ? r.text : null;
+  }
+
+  // ── 項目名（履歴・確認画面用） ──
+  const POINT_LABELS = { Method: '点呼方法', Alco: '検知器の使用', AlcoVal: '測定結果', Kakunin: '確認事項', Time: '点呼時間', Day: '実施日', Exec: '執行者' };
+  const FIELD_LABELS = Object.assign({ car: '車番', driver: '運転者', empCode: '社員コード', dest: '行き先', base: '拠点', note: '指示事項' }, STAFF_LABELS);
+  function fieldLabel(f) {
+    const m = /^g([1-7])([A-Za-z]+)$/.exec(f);
+    if (!m) return FIELD_LABELS[f] || f;
+    return `${m[1]}回目（${GROUPS[m[1] - 1].label.replace(/　/g, '').replace('点呼', '')}）${POINT_LABELS[m[2]] || m[2]}`;
+  }
+  function fieldText(f, v) {
+    if (v === '' || v === null || v === undefined) return '（空欄）';
+    return /^g[1-7]Day$/.test(f) ? dayName(Number(v)) : String(v);
+  }
+
+  // ============================================================
+  // 保存（変更した項目だけを、1件ずつ順番に送る）
+  // ============================================================
+  const saver = { queue: [], busy: false, error: '' };
+
+  function setStatus() {
+    const el = document.getElementById('save-status');
+    if (!el) return;
+    el.className = 'save-status' + (saver.error ? ' is-error' : saver.queue.length ? ' is-busy' : ' is-ok');
+    if (saver.error) {
+      el.innerHTML = `<strong>⚠ 保存できていません（${saver.queue.length}件）</strong><span>${esc(saver.error)}</span>
+        <button type="button" class="btn btn-primary btn-sm" data-save="retry">再試行</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-save="discard">未保存の入力を取り消す</button>`;
+    } else {
+      el.textContent = saver.queue.length ? '保存中…' : '✓ 保存済み';
+    }
+  }
+
+  function enqueue(item) {
+    if (!CAN_EDIT) return;
+    saver.queue.push(item);
+    setStatus();
+    pump();
+  }
+
+  function sendItem(item) {
+    if (item.kind === 'staff') {
+      const c = item.changes[item.field];
+      return ajax('tenrec_daily_save_staff', { ymd: item.ymd, field: item.field, from: c.from, to: c.to });
+    }
+    const e = findEntry(item.ymd, item.rid);
+    return ajax('tenrec_daily_save_row', {
+      ymd: item.ymd, rid: item.rid, changes: item.changes, reason: item.reason || '', isNew: !e || e._local ? '1' : '0'
+    });
+  }
+
+  async function pump() {
+    if (saver.busy) return;
+    saver.busy = true;
+    while (saver.queue.length && !saver.error) {
+      const item = saver.queue[0];
+      try {
+        const day = await sendItem(item);
+        saver.queue.shift();
+        applyServerDay(item.ymd, day);
+      } catch (err) {
+        if (err.code === 'reason_required') {
+          const reason = await askReason('記録の訂正', err.message);
+          if (reason) { item.reason = reason; continue; }
+          saver.queue.shift();
+          await refreshDay(item.ymd, true);
+        } else if (err.code === 'conflict') {
+          await resolveConflict(item, err.detail);
+        } else {
+          saver.error = err.message || '通信できませんでした。';
+        }
+      }
+      setStatus();
+    }
+    saver.busy = false;
+    setStatus();
+    if (!saver.queue.length) refreshCheck();
+  }
+
+  async function resolveConflict(item, detail) {
+    const current = (detail && detail.current) || {};
+    const lines = Object.entries(current).filter(([f]) => !/Kakunin$/.test(f) && (f !== 'empId' || current.driver === undefined))
+      .map(([f, v]) => `${fieldLabel(f)}\n　今の値：${fieldText(f, v)}\n　あなたの入力：${fieldText(f, item.changes[f].to)}`);
+    const r = await dialog({
+      title: 'ほかの人が先に変更しました',
+      message: (detail && detail.by ? `変更した人：${detail.by}\n\n` : '') + lines.join('\n'),
+      buttons: [['theirs', '今の値を残す', 'btn-secondary'], ['mine', '自分の入力で保存', 'btn-primary']]
+    });
+    if (r.value === 'mine') {
+      Object.entries(current).forEach(([f, v]) => { item.changes[f].from = v; });
+      return;
+    }
+    saver.queue.shift();
+    // 食い違っていない項目は、そのまま保存する（時刻と実施日、社員と氏名は組で扱う）
+    const drop = new Set(Object.keys(current));
+    PFXS.forEach(p => { if (drop.has(p + 'Time') || drop.has(p + 'Day')) { drop.add(p + 'Time'); drop.add(p + 'Day'); } });
+    if (drop.has('driver') || drop.has('empId')) { drop.add('driver'); drop.add('empId'); }
+    drop.forEach(f => { delete item.changes[f]; });
+    if (Object.keys(item.changes).length) saver.queue.unshift(item);
+    await refreshDay(item.ymd, true);
+  }
+
+  async function onStatusClick(ev) {
+    const act = ev.target.dataset.save;
+    if (act === 'retry') { saver.error = ''; setStatus(); pump(); }
+    if (act === 'discard') {
+      const r = await dialog({ title: '未保存の入力を取り消す', message: `保存できていない ${saver.queue.length} 件の入力を取り消し、保存されている内容を表示します。`, buttons: [['', '戻る', 'btn-secondary'], ['ok', '取り消す', 'btn-danger']] });
+      if (!r.value) return;
+      const days = [...new Set(saver.queue.map(q => q.ymd))];
+      saver.queue = []; saver.error = '';
+      for (const ymd of days) await refreshDay(ymd, true);
+      setStatus();
+    }
+  }
+
+  /** サーバーの内容を取り込む。未送信の入力と、まだ保存していない空行は残す */
+  function applyServerDay(ymd, server) {
+    const local = getOrCreateDay(ymd);
+    const byRid = new Map((server.entries || []).map(e => [e.rid, Object.assign({}, e)]));
+    const pending = saver.queue.filter(q => q.ymd === ymd);
+    const pendingRids = new Set(pending.filter(q => q.kind === 'row').map(q => q.rid));
+    const merged = [];
+    local.entries.forEach(e => {
+      if (byRid.has(e.rid)) { merged.push(byRid.get(e.rid)); byRid.delete(e.rid); }
+      else if (e._local || pendingRids.has(e.rid)) merged.push(e);
+    });
+    // ほかの人が追加した行は、保存済みの行の後ろに入れる
+    const added = [...byRid.values()];
+    let at = merged.length;
+    while (at > 0 && merged[at - 1]._local && !pendingRids.has(merged[at - 1].rid)) at--;
+    merged.splice(at, 0, ...added);
+
+    const day = { entries: merged, updatedAt: server.updatedAt };
+    Object.keys(STAFF_LABELS).forEach(f => { day[f] = server[f] || ''; });
+    pending.forEach(q => {
+      const target = q.kind === 'staff' ? day : merged.find(e => e.rid === q.rid);
+      if (target) Object.entries(q.changes).forEach(([f, c]) => { target[f] = c.to; });
+    });
+    dailyData[ymd] = day;
+    if (ymd === currentDate) syncRows();
+  }
+
+  /** 1日分を読み直す。失敗したら画面に出す */
+  async function refreshDay(ymd, force) {
+    if (!force && saver.queue.length) return;
+    try {
+      const data = await ajax('tenrec_daily_get_one', { ymd });
+      if (force) {
+        // 取り消した入力を画面からも消すため、値を入れたまま未保存になっている行を外す
+        const queued = new Set(saver.queue.map(q => q.rid));
+        const day = getOrCreateDay(ymd);
+        day.entries = day.entries.filter(e => !e._local || queued.has(e.rid) || isBlank(e));
+      }
+      applyServerDay(ymd, data || { entries: [] });
+      notice('');
+    } catch (e) {
+      notice('最新の内容を読み込めませんでした。' + e.message);
+    }
+  }
+
+  function isBlank(e) {
+    return !e.car && !e.driver && !e.dest && !e.note && !PFXS.some(p => e[p + 'Time'] || e[p + 'Method'] || e[p + 'Exec']);
+  }
+
+  /** 画面上部のお知らせ（読み込みの失敗など） */
+  function notice(msg) {
+    const el = document.getElementById('daily-notice');
+    if (!el) return;
+    el.textContent = msg;
+    el.style.display = msg ? 'block' : 'none';
+  }
+
+  // ============================================================
+  // 表示
+  // ============================================================
   function entryTheadHTML() {
     const subTh = (g, i, html) => {
       const c = GROUP_COLORS[g.bg];
@@ -240,12 +469,13 @@
       r1 += `<th colspan="6" style="background:${c.head};text-align:center;color:#ffffff;font-weight:700;${g.border}">${g.label}</th>`;
       r2 += subTh(g, 0, '点呼方法')
         + `<th colspan="2" style="background:${c.light};font-size:10px;color:${c.text};font-weight:700;">アルコール検知器</th>`
-        + subTh(g, 1, `確認事項<br>${g.k}`) + subTh(g, 1, '点呼時間') + subTh(g, 1, '点呼<br>執行者');
+        + subTh(g, 1, `確認事項<br>${g.k}`) + subTh(g, 1, '点呼時間<br>（実施日）') + subTh(g, 1, '点呼<br>執行者');
       r3 += subTh(g, 0, '') + subTh(g, 1, '使用有無') + subTh(g, 1, '測定結果') + subTh(g, 1, '') + subTh(g, 1, '') + subTh(g, 1, '');
     });
     return `<thead>
       <tr>
         <th rowspan="3">#</th>
+        <th rowspan="3">拠点</th>
         <th rowspan="3">登録車番<br>（車番）</th>
         <th rowspan="3">運転者名</th>
         <th rowspan="3">作業割当<br>（行き先）</th>
@@ -258,35 +488,37 @@
     </thead>`;
   }
 
+  /** 表示中の拠点の行か。拠点が未設定の行は、どの拠点でも表示する（見落とさないため） */
+  function isVisible(e) {
+    return !currentBase || !e.base || e.base === currentBase;
+  }
+
   function renderDailyView(ymd) {
     currentDate = ymd;
-    const day = getOrCreateDay(ymd);
+    getOrCreateDay(ymd);
     const cont = document.getElementById('daily-content');
-
-    const editButtons = CAN_EDIT ? `
-      <div class="date-header-actions">
-        <button type="button" class="btn btn-secondary btn-sm" id="btn-copy-prev">📋 前日コピー</button>
-        <button type="button" class="btn btn-secondary btn-sm" id="btn-auto-exec" title="未入力の執行者欄をマスタの曜日・時間帯から自動補完">⚡ 執行者自動補完</button>
-        <button type="button" class="btn btn-danger btn-sm" id="btn-clear-day">🗑 クリア</button>
-      </div>` : '';
 
     cont.innerHTML = `
     <div class="date-header">
       <div>
         <div class="date-label">${ymd.slice(0, 4)}-${ymd.slice(4, 6)}-${ymd.slice(6, 8)}</div>
-        <div class="date-sub">${formatDateJa(ymd)}</div>
+        <div class="date-sub">${formatDateJa(ymd)}　稼働日＝乗務前点呼をした日</div>
       </div>
-      ${editButtons}
+      <div class="date-header-actions">
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-refresh-day">🔄 最新を表示</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-history">🕘 訂正履歴</button>
+        ${CAN_EDIT ? `<button type="button" class="btn btn-secondary btn-sm" id="btn-copy-prev" title="前日の車番・運転者・行き先を追加します。入力済みの行は消えません">📋 前日コピー</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-auto-exec" title="未入力の執行者欄をマスタの曜日・時間帯から自動補完">⚡ 執行者自動補完</button>
+        <button type="button" class="btn btn-danger btn-sm" id="btn-clear-day">🗑 クリア</button>` : ''}
+      </div>
     </div>
+
+    <div id="daily-check"></div>
 
     <div class="daily-section">
       <div class="card-title section-title">👥 点呼執行者</div>
       <div class="form-row">
-        <div class="form-group"><label>統括管理者</label><div id="supervisor-select-wrap"></div></div>
-        <div class="form-group"><label>運行管理者</label><div id="mgr-select-wrap"></div></div>
-        <div class="form-group"><label>運行管理者</label><div id="mgr2-select-wrap"></div></div>
-        <div class="form-group"><label>補助者</label><div id="hlp-select-wrap"></div></div>
-        <div class="form-group"><label>補助者</label><div id="hlp2-select-wrap"></div></div>
+        ${Object.entries(STAFF_LABELS).map(([f, label]) => `<div class="form-group"><label>${label.replace('②', '')}</label><div data-staff="${f}"></div></div>`).join('')}
       </div>
     </div>
 
@@ -298,30 +530,75 @@
       ${CAN_EDIT ? '<button type="button" class="add-row-btn" id="add-row-btn">＋ 行を追加</button>' : ''}
     </div>`;
 
+    cont.querySelector('#btn-refresh-day').addEventListener('click', () => refreshDay(currentDate).then(refreshCheck));
+    cont.querySelector('#btn-history').addEventListener('click', () => openHistory(currentDate));
     if (CAN_EDIT) {
       cont.querySelector('#btn-copy-prev').addEventListener('click', () => copyFromYesterday(currentDate));
       cont.querySelector('#btn-auto-exec').addEventListener('click', () => autoFillExecs(currentDate));
       cont.querySelector('#btn-clear-day').addEventListener('click', () => clearDay(currentDate));
-      cont.querySelector('#add-row-btn').addEventListener('click', () => addEntry(currentDate));
+      cont.querySelector('#add-row-btn').addEventListener('click', () => {
+        getOrCreateDay(currentDate).entries.push(newLocalEntry());
+        syncRows();
+        document.getElementById('entry-tbody').lastElementChild.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      });
     }
+    // 入力中で差し替えを見送ったセルを、欄を離れたときに合わせる
+    cont.querySelector('#entry-tbody').addEventListener('focusout', () => setTimeout(syncRows, 0));
+    syncRows();
+    setStatus();
+    refreshCheck();
+  }
 
-    cont.querySelector('#supervisor-select-wrap').appendChild(makeManagerSelEl(day.supervisor, 'supervisor'));
-    cont.querySelector('#mgr-select-wrap').appendChild(makeManagerSelEl(day.manager, 'manager'));
-    cont.querySelector('#mgr2-select-wrap').appendChild(makeManagerSelEl(day.manager2, 'manager2'));
-    cont.querySelector('#hlp-select-wrap').appendChild(makeManagerSelEl(day.helper, 'helper'));
-    cont.querySelector('#hlp2-select-wrap').appendChild(makeManagerSelEl(day.helper2, 'helper2'));
+  function newLocalEntry() {
+    const e = emptyEntry();
+    e.base = currentBase;
+    return e;
+  }
 
-    const tbody = cont.querySelector('#entry-tbody');
-    day.entries.forEach((e, i) => tbody.appendChild(buildEntryTr(ymd, i, e)));
+  /** データの内容に画面の行を合わせる。変わっていない行と、入力中の行は触らない */
+  function syncRows() {
+    const tbody = document.getElementById('entry-tbody');
+    if (!tbody) return;
+    const day = getOrCreateDay(currentDate);
 
-    // 既存行が10行未満の場合、表示上の空行を補完（この時点では保存しない）
     if (CAN_EDIT) {
-      const INITIAL_ROWS = 10;
-      for (let i = day.entries.length; i < INITIAL_ROWS; i++) {
-        day.entries.push(emptyEntry());
-        tbody.appendChild(buildEntryTr(ymd, i, day.entries[i]));
-      }
+      for (let n = day.entries.filter(isVisible).length; n < INITIAL_ROWS; n++) day.entries.push(newLocalEntry());
     }
+
+    document.querySelectorAll('[data-staff]').forEach(wrap => {
+      const f = wrap.dataset.staff;
+      if (wrap.dataset.value === day[f] && wrap.firstChild) return;
+      wrap.dataset.value = day[f];
+      wrap.replaceChildren(makeStaffSelEl(day[f], f));
+    });
+
+    const rows = new Map([...tbody.children].map(tr => [tr.dataset.rid, tr]));
+    day.entries.filter(isVisible).forEach((e, i) => {
+      let tr = rows.get(e.rid);
+      rows.delete(e.rid);
+      if (tr) patchRow(tr, e); else tr = buildEntryTr(e);
+      if (tbody.children[i] !== tr) tbody.insertBefore(tr, tbody.children[i] || null);
+      tr.cells[0].textContent = i + 1;
+    });
+    rows.forEach(tr => tr.remove());
+  }
+
+  /** 値が変わったセルだけを差し替える。文字を入力している最中のセルは、欄を離れるまで触らない */
+  function patchRow(tr, e) {
+    const fresh = buildEntryTr(e);
+    [...tr.cells].forEach((td, i) => {
+      const next = fresh.cells[i];
+      if (i === 0 || !next || td._sig === next._sig) return;
+      const active = td.contains(document.activeElement) ? document.activeElement : null;
+      if (active && active.tagName === 'INPUT') return;
+      const placeholder = document.createElement('td');
+      next.replaceWith(placeholder);
+      td.replaceWith(next);
+      if (active) {
+        const again = next.querySelector(`[data-field="${active.dataset.field}"]`);
+        if (again) again.focus();
+      }
+    });
   }
 
   // ── 行の部品 ──
@@ -330,256 +607,357 @@
     return el;
   }
 
-  function makeManagerSelEl(selected, field) {
+  function makeStaffSelEl(selected, field) {
     const s = document.createElement('select');
     s.className = 'tenrec-sel tenrec-sel-manager';
-    ['', ...execMaster.map(e => e.name).filter(Boolean)].forEach(name => {
-      const o = document.createElement('option');
-      o.value = name; o.textContent = name || '— 選択 —';
-      if (name === selected) o.selected = true;
-      s.appendChild(o);
+    s.innerHTML = execOptions(selected);
+    s.addEventListener('change', function () {
+      const day = getOrCreateDay(currentDate);
+      const changes = { [field]: { from: day[field], to: this.value } };
+      day[field] = this.value;
+      enqueue({ kind: 'staff', ymd: currentDate, field, changes });
     });
-    s.addEventListener('change', function () { updateManager(currentDate, field, this.value); });
     return lockIfViewer(s);
   }
 
-  function makeTd(child) {
+  /** @param sig 表示内容を表す文字列。変わったときだけセルを作り直す */
+  function makeTd(sig, ...children) {
     const td = document.createElement('td');
-    if (child) td.appendChild(child);
+    td._sig = sig;
+    children.forEach(c => c && td.appendChild(c));
     return td;
   }
 
-  function onEntryChange(field) {
-    return function () {
-      const idx = parseInt(this.closest('tr').dataset.idx, 10);
-      updateEntry(currentDate, idx, field, this.value);
-    };
-  }
-
-  function makeSelectEl(html, widthClass, field, dataField) {
+  function makeSelectEl(html, className, rid, field) {
     const s = document.createElement('select');
-    s.className = 'tenrec-sel tenrec-sel-entry ' + widthClass;
+    s.className = 'tenrec-sel ' + className;
     s.innerHTML = html;
-    if (dataField) s.dataset.field = dataField;
-    s.addEventListener('change', onEntryChange(field));
+    s.dataset.field = field;
+    s.addEventListener('change', function () { updateEntry(currentDate, rid, { [field]: this.value }); });
     return lockIfViewer(s);
   }
 
-  function makeChoiceSelEl(choices, val, className, field) {
-    const s = document.createElement('select');
-    s.className = className;
-    choices.forEach(([v, t]) => {
-      const o = document.createElement('option');
-      o.value = v; o.textContent = t;
-      if (v === val) o.selected = true;
-      s.appendChild(o);
-    });
-    s.addEventListener('change', onEntryChange(field));
-    return lockIfViewer(s);
+  function choiceOptions(choices, selected) {
+    return choices.map(([v, t]) => `<option value="${esc(v)}" ${v === selected ? 'selected' : ''}>${esc(t)}</option>`).join('');
   }
 
-  function makeMethodSelEl(val, field) {
-    return makeChoiceSelEl([['', '—'], ['電話', '電話'], ['対面', '対面']], val, 'tenrec-sel tenrec-sel-method', field);
-  }
-
-  function makeAlcoSelEl(val, field) {
-    return makeChoiceSelEl([['有', '有'], ['無', '無']], val, 'tenrec-sel tenrec-sel-alco', field);
-  }
-
-  function makeTextInputEl(val, width, field) {
+  function makeTextInputEl(value, width, rid, field) {
     const inp = document.createElement('input');
     inp.type = 'text';
     inp.className = 'tenrec-inp';
-    inp.value = val || '';
+    inp.value = value || '';
     inp.style.width = width;
-    inp.addEventListener('change', onEntryChange(field));
+    inp.dataset.field = field;
+    inp.addEventListener('change', function () { updateEntry(currentDate, rid, { [field]: this.value }); });
     return lockIfViewer(inp);
   }
 
-  function makeTimeInputEl(val, field) {
+  /** 点呼時間。入力の途中で確認が出ないよう、欄を離れたときに確定する */
+  function makeTimeInputEl(e, p) {
     const inp = document.createElement('input');
     inp.type = 'time';
     inp.className = 'tenrec-inp tenrec-inp-time';
-    inp.value = val || '';
-    inp.addEventListener('change', onEntryChange(field));
+    inp.value = val(e, p + 'Time');
+    inp.dataset.field = p + 'Time';
+    inp.addEventListener('blur', function () {
+      const ymd = currentDate;
+      setTimeout(() => commitTime(this, ymd, e.rid, p), 0); // 次の欄へ移ってから処理する
+    });
+    inp.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') this.blur(); });
     return lockIfViewer(inp);
   }
 
-  /** 確認事項（点呼方法が入っていれば〇） */
-  function makeKakuninCell(method, field) {
-    const span = document.createElement('span');
-    span.className = 'kakunin-cell';
-    span.dataset.field = field;
-    span.textContent = method ? '〇' : '';
-    return span;
+  /** 点呼を実施した日（当日・翌日…）。1回目の点呼をした日が稼働日なので、2回目以降だけに出す */
+  function makeDaySelEl(e, p) {
+    if (p === 'g1' || !val(e, p + 'Time')) return null;
+    const cur = val(e, p + 'Day');
+    const choices = [];
+    for (let n = 0; n <= MAX_DAY; n++) choices.push([String(n), `${dayName(n)} ${mdLabel(shiftYmd(currentDate, n))}`]);
+    if (cur === '') choices.unshift(['', '⚠ 日付未確認']);
+    const s = makeSelectEl(choiceOptions(choices, cur), 'tenrec-sel-day' + (cur === '' ? ' is-unset' : cur !== '0' ? ' is-next' : ''), e.rid, p + 'Day');
+    s.setAttribute('aria-label', '点呼を実施した日');
+    return s;
   }
 
-  function buildEntryTr(ymd, i, e) {
+  // ── 運転者（社員マスタ） ──
+  let employees = [];
+  function normName(s) {
+    return String(s || '').replace(/[\s\u3000\u00A0]+/g, '');
+  }
+  function matchEmployees(name) {
+    const key = normName(name);
+    return key ? employees.filter(x => normName(x.name) === key) : [];
+  }
+
+  function makeDriverSelEl(e) {
+    const s = document.createElement('select');
+    s.dataset.field = 'driver';
+    s.className = 'tenrec-sel tenrec-sel-entry w140';
+    if (!employees.length) {
+      // 社員マスタが使えない環境では、今までどおり氏名だけで選ぶ
+      s.innerHTML = driverOptions(val(e, 'driver'));
+      s.addEventListener('change', function () { updateEntry(currentDate, e.rid, { driver: this.value }); });
+      return lockIfViewer(s);
+    }
+    const linked = val(e, 'empId');
+    const choices = [['', '— 選択 —']];
+    if (!linked && e.driver) {
+      const n = matchEmployees(e.driver).length;
+      if (n !== 1) s.classList.add('is-unset');
+      choices.push(['keep', (n === 1 ? '' : '⚠ ') + e.driver + (n === 1 ? '' : n ? '（同姓同名）' : '（未照合）')]);
+    }
+    employees.filter(x => x.active || String(x.id) === linked).forEach(x => choices.push([String(x.id), `${x.code} ${x.name}${x.active ? '' : '（退職）'}`]));
+    if (linked && !employees.some(x => String(x.id) === linked)) choices.push([linked, '⚠ ' + e.driver]);
+    s.innerHTML = choiceOptions(choices, linked || (e.driver ? 'keep' : ''));
+    s.addEventListener('change', function () {
+      if (this.value === 'keep') return;
+      const emp = employees.find(x => String(x.id) === this.value);
+      updateEntry(currentDate, e.rid, { empId: emp ? String(emp.id) : '', driver: emp ? emp.name : '' });
+    });
+    return lockIfViewer(s);
+  }
+
+  function buildEntryTr(e) {
     const tr = document.createElement('tr');
-    tr.dataset.idx = i;
+    tr.dataset.rid = e.rid;
+    const rid = e.rid;
+    const v = f => val(e, f);
 
     const numTd = document.createElement('td');
     numTd.className = 'td-mono td-center';
-    numTd.textContent = i + 1;
     tr.appendChild(numTd);
 
-    tr.appendChild(makeTd(makeSelectEl(carOptions(e.car || ''), 'w110', 'car')));
-    tr.appendChild(makeTd(makeSelectEl(driverOptions(e.driver || ''), 'w90', 'driver', 'driver')));
-    tr.appendChild(makeTd(makeTextInputEl(e.dest, '80px', 'dest')));
+    const bases = [...new Set([...(D.bases || []), v('base')])].filter(Boolean);
+    tr.appendChild(makeTd(v('base'), makeSelectEl(choiceOptions([['', '—'], ...bases.map(b => [b, b])], v('base')), 'tenrec-sel-entry w70', rid, 'base')));
+    tr.appendChild(makeTd(v('car'), makeSelectEl(carOptions(v('car')), 'tenrec-sel-entry w110', rid, 'car')));
+    tr.appendChild(makeTd(v('empId') + '|' + v('driver'), makeDriverSelEl(e)));
+    tr.appendChild(makeTd(v('dest'), makeTextInputEl(v('dest'), '80px', rid, 'dest')));
 
     PFXS.forEach(p => {
-      tr.appendChild(makeTd(makeMethodSelEl(e[p + 'Method'] || '', p + 'Method')));
-      tr.appendChild(makeTd(makeAlcoSelEl(e[p + 'Alco'] || '有', p + 'Alco')));
-      tr.appendChild(makeTd(makeTextInputEl(e[p + 'AlcoVal'] || '0', '36px', p + 'AlcoVal')));
-      tr.appendChild(makeTd(makeKakuninCell(e[p + 'Method'] || '', p + 'Kakunin')));
-      tr.appendChild(makeTd(makeTimeInputEl(e[p + 'Time'], p + 'Time')));
-      tr.appendChild(makeTd(makeSelectEl(execOptions(e[p + 'Exec'] || ''), 'w90', p + 'Exec', p + 'Exec')));
+      tr.appendChild(makeTd(v(p + 'Method'), makeSelectEl(choiceOptions([['', '—'], ['電話', '電話'], ['対面', '対面']], v(p + 'Method')), 'tenrec-sel-method', rid, p + 'Method')));
+      tr.appendChild(makeTd(v(p + 'Alco') || '有', makeSelectEl(choiceOptions([['有', '有'], ['無', '無']], v(p + 'Alco') || '有'), 'tenrec-sel-alco', rid, p + 'Alco')));
+      tr.appendChild(makeTd(v(p + 'AlcoVal') || '0', makeTextInputEl(v(p + 'AlcoVal') || '0', '36px', rid, p + 'AlcoVal')));
+      const mark = document.createElement('span');
+      mark.className = 'kakunin-cell';
+      mark.textContent = v(p + 'Method') ? '〇' : '';
+      tr.appendChild(makeTd(mark.textContent, mark));
+      tr.appendChild(makeTd(v(p + 'Time') + '|' + v(p + 'Day'), makeTimeInputEl(e, p), makeDaySelEl(e, p)));
+      tr.appendChild(makeTd(v(p + 'Exec'), makeSelectEl(execOptions(v(p + 'Exec')), 'tenrec-sel-entry w90', rid, p + 'Exec')));
     });
 
-    tr.appendChild(makeTd(makeTextInputEl(e.note, '100px', 'note')));
+    tr.appendChild(makeTd(v('note'), makeTextInputEl(v('note'), '100px', rid, 'note')));
 
     if (CAN_EDIT) {
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
       delBtn.className = 'btn btn-danger btn-sm';
       delBtn.textContent = '✕';
-      delBtn.addEventListener('click', function () { removeEntry(this.closest('tr')); });
-      tr.appendChild(makeTd(delBtn));
+      delBtn.title = 'この行を削除';
+      delBtn.addEventListener('click', () => removeEntry(currentDate, rid));
+      tr.appendChild(makeTd('', delBtn));
     }
     return tr;
   }
 
-  /** 行内の select に値をセット（選択肢になければ追加） */
-  function setRowSelect(i, field, val) {
-    const tbody = document.getElementById('entry-tbody');
-    if (!tbody) return;
-    const tr = tbody.querySelector('tr[data-idx="' + i + '"]');
-    if (!tr) return;
-    const s = tr.querySelector('select[data-field="' + field + '"]');
-    if (!s) return;
-    if (![...s.options].some(o => o.value === val)) {
-      const opt = document.createElement('option');
-      opt.value = val; opt.textContent = val;
-      s.appendChild(opt);
-    }
-    s.value = val;
-  }
-
-  async function updateEntry(ymd, i, field, val) {
+  /** 行の項目を変更して保存に回す。連動する項目もまとめて1回で保存する */
+  function updateEntry(ymd, rid, values) {
     if (!CAN_EDIT) return;
-    const day = getOrCreateDay(ymd);
-    if (i < 0 || i >= day.entries.length) return;
-    const entry = day.entries[i];
-    entry[field] = val;
+    const entry = findEntry(ymd, rid);
+    if (!entry) return;
+    const next = Object.assign({}, values);
+    if (entry._local && entry.base && next.base === undefined) next.base = entry.base;
 
-    // 確認事項の連動：点呼方法が選択されたら〇をセット（印刷にも使う）
-    if (METHOD_TO_KAKUNIN[field]) {
-      const kf = METHOD_TO_KAKUNIN[field];
-      entry[kf] = val ? '〇' : '';
-      const tr = document.querySelector('#entry-tbody tr[data-idx="' + i + '"]');
-      const span = tr && tr.querySelector('span[data-field="' + kf + '"]');
-      if (span) span.textContent = entry[kf];
-    }
+    PFXS.forEach(p => {
+      // 点呼方法が選択されたら確認事項に〇（印刷にも使う）
+      if (next[p + 'Method'] !== undefined) next[p + 'Kakunin'] = next[p + 'Method'] ? '〇' : '';
+      // 点呼時間 → 執行者を自動補完（執行者が空のときだけ）
+      if (next[p + 'Time'] && !entry[p + 'Exec']) {
+        const exec = resolveExec(shiftYmd(ymd, Number(next[p + 'Day']) || 0), next[p + 'Time']);
+        if (exec) next[p + 'Exec'] = exec;
+      }
+    });
 
     // 車番 → 運転者を自動セット（運転者が空のときだけ）
-    if (field === 'car') {
-      const matched = vehicleMaster.find(v => carLabel(v) === val);
-      if (matched && matched.driver && !entry.driver) {
-        entry.driver = matched.driver;
-        setRowSelect(i, 'driver', matched.driver);
+    if (next.car && !entry.driver && next.driver === undefined) {
+      const vehicle = vehicleMaster.find(x => carLabel(x) === next.car);
+      if (vehicle && vehicle.driver) {
+        const hit = matchEmployees(vehicle.driver).filter(x => x.active);
+        next.driver = hit.length === 1 ? hit[0].name : vehicle.driver;
+        if (hit.length === 1) next.empId = String(hit[0].id);
       }
     }
 
-    // 点呼時間 → 執行者を自動補完（執行者が空のときだけ）
-    if (TIME_TO_EXEC[field] && !entry[TIME_TO_EXEC[field]]) {
-      const exec = resolveExec(ymd, val);
-      if (exec) {
-        entry[TIME_TO_EXEC[field]] = exec;
-        setRowSelect(i, TIME_TO_EXEC[field], exec);
-      }
-    }
-
-    await saveDailyData(ymd);
-  }
-
-  async function updateManager(ymd, field, val) {
-    if (!CAN_EDIT) return;
-    getOrCreateDay(ymd)[field] = val;
-    await saveDailyData(ymd);
-  }
-
-  async function addEntry(ymd) {
-    const day = getOrCreateDay(ymd);
-    const newEntry = emptyEntry();
-    day.entries.push(newEntry);
-    await saveDailyData(ymd);
-    const tbody = document.getElementById('entry-tbody');
-    if (tbody) {
-      const tr = buildEntryTr(ymd, day.entries.length - 1, newEntry);
-      tbody.appendChild(tr);
-      tr.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    } else {
-      renderDailyView(ymd);
-    }
-  }
-
-  async function removeEntry(tr) {
-    const tbody = tr.closest('tbody') || document.getElementById('entry-tbody');
-    const i = parseInt(tr.dataset.idx, 10);
-    const day = getOrCreateDay(currentDate);
-    if (isNaN(i) || i < 0 || i >= day.entries.length) return;
-    day.entries.splice(i, 1);
-    await saveDailyData(currentDate);
-    tr.remove();
-    if (tbody) {
-      [...tbody.querySelectorAll('tr')].forEach((row, idx) => {
-        row.dataset.idx = idx;
-        row.cells[0].textContent = idx + 1;
-      });
-    }
-  }
-
-  function clearDay(ymd) {
-    showModal('クリア確認', `${formatDateJa(ymd)} のデータをすべて削除します。`, async () => {
-      delete dailyData[ymd];
-      try { await ajax('tenrec_daily_delete', { ymd }); } catch (e) { console.error(e); }
-      renderDailyView(ymd);
+    const changes = {};
+    Object.entries(next).forEach(([f, to]) => {
+      // 新しい行の拠点は画面側の初期値なので、保存前の値は空
+      const from = f === 'base' && entry._local && !saver.queue.some(q => q.rid === rid) ? '' : val(entry, f);
+      if (from !== to) changes[f] = { from, to };
+      entry[f] = to;
     });
+    if (Object.keys(changes).length) enqueue({ kind: 'row', ymd, rid, changes });
+    syncRows();
+  }
+
+  /** 前の点呼より早い時刻なら、翌日かどうかを確認してから保存する */
+  async function commitTime(inp, ymd, rid, p) {
+    const entry = findEntry(ymd, rid);
+    if (!entry || !CAN_EDIT) return;
+    const old = val(entry, p + 'Time');
+    if (inp.validity.badInput) {
+      inp.value = old;
+      await dialog({ title: '点呼時間', message: '時刻が途中までしか入力されていないため、元に戻しました。', buttons: [['', 'OK', 'btn-primary']] });
+      return;
+    }
+    const time = inp.value;
+    if (time === old) { syncRows(); return; }
+    if (!time) { updateEntry(ymd, rid, { [p + 'Time']: '', [p + 'Day']: '' }); return; }
+    if (p === 'g1') { updateEntry(ymd, rid, { g1Time: time }); return; }
+
+    const [h, m] = time.split(':').map(Number);
+    const before = PFXS.slice(0, PFXS.indexOf(p)).map(q => pointMinutes(entry, q)).filter(x => x !== null);
+    const prev = before.length ? Math.max(...before) : 0;
+    const prevDay = Math.floor(prev / 1440);
+    let day = prevDay;
+    if (day * 1440 + h * 60 + m < prev) day++;
+    const chosen = val(entry, p + 'Day');
+    if (chosen !== '' && Number(chosen) >= day) {
+      day = Number(chosen);
+    } else if (day > prevDay) {
+      const r = await dialog({
+        title: '実施した日の確認',
+        message: `前の点呼（${hm(prev)}）より早い時刻です。\n${dayName(day)}（${mdLabel(shiftYmd(ymd, day))}）の ${time} に実施した点呼ですか？`,
+        buttons: [['', 'いいえ（入力し直す）', 'btn-secondary'], ['ok', `はい、${dayName(day)}です`, 'btn-primary']]
+      });
+      if (!r.value) { inp.value = old; inp.focus(); return; }
+    }
+    updateEntry(ymd, rid, { [p + 'Time']: time, [p + 'Day']: String(Math.min(day, MAX_DAY)) });
+  }
+
+  // ── 行・1日単位の操作（保存待ちがあるときは、先に保存を終える） ──
+  function whenSaved() {
+    if (!saver.queue.length && !saver.busy) return true;
+    notice('保存が終わっていない入力があります。保存が終わってから、もう一度操作してください。');
+    return false;
+  }
+
+  /** 1日分を変更する操作。理由が必要と返されたら入力してもらう */
+  async function runDayAction(ymd, action, params, title) {
+    if (!whenSaved()) return false;
+    notice('');
+    const send = Object.assign({ ymd }, params);
+    for (;;) {
+      try {
+        const day = await ajax(action, send);
+        const local = getOrCreateDay(ymd);
+        local.entries = local.entries.filter(e => !e._local);
+        applyServerDay(ymd, day);
+        refreshCheck();
+        return true;
+      } catch (e) {
+        if (e.code !== 'reason_required') { notice(`${title}できませんでした。${e.message}`); return false; }
+        const reason = await askReason(title, params.message || e.message);
+        if (!reason) return false;
+        send.reason = reason;
+      }
+    }
+  }
+
+  async function removeEntry(ymd, rid) {
+    const day = getOrCreateDay(ymd);
+    const e = findEntry(ymd, rid);
+    if (!e) return;
+    if (e._local && !saver.queue.some(q => q.rid === rid)) {
+      day.entries = day.entries.filter(x => x !== e);
+      syncRows();
+      return;
+    }
+    await runDayAction(ymd, 'tenrec_daily_delete_row', { rid }, '行を削除');
+  }
+
+  async function clearDay(ymd) {
+    const target = currentBase ? `「${currentBase}」の行` : '全拠点の行と点呼執行者';
+    await runDayAction(ymd, 'tenrec_daily_clear', { base: currentBase, message: `${formatDateJa(ymd)} の${target}をすべて消します。訂正履歴から元に戻せます。` }, 'クリア');
   }
 
   async function copyFromYesterday(ymd) {
-    const d = ymdToDate(ymd);
-    d.setDate(d.getDate() - 1);
-    const prev = dateToYMD(d);
-    // 前日データが未取得なら取得
-    if (!dailyData[prev]) {
-      showLoading(true);
-      try {
-        const data = await ajax('tenrec_daily_get_one', { ymd: prev });
-        if (data) dailyData[prev] = data;
-      } catch (e) { /* データなしとして扱う */ }
-      showLoading(false);
-    }
-    if (!dailyData[prev] || !dailyData[prev].entries || !dailyData[prev].entries.length) {
-      alert('前日のデータがありません。');
+    await runDayAction(ymd, 'tenrec_daily_copy_prev', { base: currentBase }, '前日コピー');
+  }
+
+  // ── 確認が必要な記録 ──
+  let checkSeq = 0;
+  async function refreshCheck() {
+    const box = document.getElementById('daily-check');
+    if (!box) return;
+    const ymd = currentDate, seq = ++checkSeq;
+    let frames;
+    try {
+      frames = await ajax('tenrec_daily_check', { ymd });
+    } catch (e) {
+      if (seq === checkSeq) box.innerHTML = '<div class="check-panel is-ng">記録の確認ができませんでした。「最新を表示」を押してください。</div>';
       return;
     }
-    const day = getOrCreateDay(ymd);
-    const prevDay = dailyData[prev];
-    day.supervisor = prevDay.supervisor;
-    day.manager = prevDay.manager;
-    day.manager2 = prevDay.manager2;
-    day.helper = prevDay.helper;
-    day.helper2 = prevDay.helper2;
-    // 車番・運転者・行き先・アルコール使用有無・確認事項・執行者は引き継ぎ、点呼方法・時間・測定結果・指示事項は空に戻す
-    day.entries = JSON.parse(JSON.stringify(prevDay.entries)).map(e => {
-      const copy = Object.assign({}, e);
-      PFXS.forEach(p => { copy[p + 'Method'] = ''; copy[p + 'Time'] = ''; copy[p + 'AlcoVal'] = '0'; });
-      copy.note = '';
-      return copy;
+    if (seq !== checkSeq || ymd !== currentDate) return;
+
+    const visible = getOrCreateDay(ymd).entries.filter(isVisible);
+    const items = [];
+    let shown = 0;
+    frames.forEach(f => {
+      if (!f.rids.some(r => visible.some(e => e.rid === r))) return;
+      shown++;
+      f.issues.forEach(x => {
+        const nos = x.rows.map(no => visible.findIndex(e => e.rid === f.rids[f.rows.indexOf(no)]) + 1).filter(Boolean);
+        // 当日の乗務後点呼がまだなのは通常の状態なので、色を弱める
+        const waiting = x.code === 'ROL002' && ymd >= (D.today || '');
+        items.push(`<li class="is-${waiting ? 'waiting' : esc(x.level)}"><b>${esc(f.driver || '運転者なし')}</b>${nos.length ? `（${nos.join('・')}行目）` : ''} ${esc(waiting ? '乗務後点呼の入力待ちです。' : x.message)}</li>`);
+      });
     });
-    await saveDailyData(ymd);
-    renderDailyView(ymd);
+    if (!shown) { box.innerHTML = ''; return; }
+    box.innerHTML = items.length
+      ? `<div class="check-panel is-ng"><strong>確認が必要な記録（${items.length}件）</strong><ul>${items.join('')}</ul></div>`
+      : `<div class="check-panel is-ok">✓ ${shown}人分の点呼に、確認が必要な点はありません。</div>`;
+  }
+
+  // ── 訂正履歴 ──
+  const ACTION_LABELS = { row_add: '行を追加', row_update: '変更', row_delete: '行を削除', day_clear: 'クリア', day_copy: '前日コピー', staff_update: '執行者を変更', restore: '復元' };
+
+  function historyDetail(h) {
+    if (h.action === 'row_add' || h.action === 'row_update' || h.action === 'staff_update') {
+      return Object.keys(h.before || {}).filter(f => f !== 'empId' && !/Kakunin$/.test(f))
+        .map(f => `${esc(fieldLabel(f))}：${esc(fieldText(f, h.before[f]))} → <b>${esc(fieldText(f, h.after[f]))}</b>`).join('<br>');
+    }
+    const src = h.action === 'row_delete' || h.action === 'day_clear' ? h.before : h.after;
+    const rows = ((src && src.entries) || []).filter(e => !isBlank(e));
+    const names = rows.map(e => esc(e.driver || e.car || '運転者なし'));
+    return `${rows.length}行${names.length ? '：' + names.join('、') : ''}`;
+  }
+
+  async function openHistory(ymd) {
+    let list;
+    try { list = await ajax('tenrec_daily_history', { ymd }); } catch (e) { notice('訂正履歴を読み込めませんでした。' + e.message); return; }
+    const entries = getOrCreateDay(ymd).entries;
+    const bg = document.createElement('div');
+    bg.className = 'modal-bg open';
+    bg.innerHTML = `<div class="modal modal-wide" role="dialog" aria-modal="true"><h3>🕘 訂正履歴　${formatDateJa(ymd)}</h3>
+      <div class="tbl-wrap history-wrap"><table><thead><tr><th>日時</th><th>変更した人</th><th>操作</th><th>運転者</th><th>内容</th><th>理由</th><th></th></tr></thead><tbody>
+      ${list.length ? list.map(h => {
+        const e = h.rid && entries.find(x => x.rid === h.rid);
+        const canRestore = CAN_EDIT && (h.action === 'row_delete' || h.action === 'day_clear');
+        return `<tr><td class="td-mono nowrap">${esc(h.at.slice(0, 16))}</td><td class="nowrap">${esc(h.user)}</td><td class="nowrap">${esc(ACTION_LABELS[h.action] || h.action)}</td>
+          <td class="nowrap">${esc((e && e.driver) || '')}</td><td>${historyDetail(h)}</td><td>${esc(h.reason)}</td>
+          <td>${canRestore ? `<button type="button" class="btn btn-secondary btn-sm" data-restore="${h.id}">復元</button>` : ''}</td></tr>`;
+      }).join('') : '<tr><td colspan="7" class="td-empty">履歴はありません</td></tr>'}
+      </tbody></table></div>
+      <div class="modal-actions"><button type="button" class="btn btn-secondary" data-close>閉じる</button></div></div>`;
+    bg.addEventListener('click', async ev => {
+      if (ev.target.dataset.close !== undefined || ev.target === bg) bg.remove();
+      if (ev.target.dataset.restore) {
+        bg.remove();
+        await runDayAction(ymd, 'tenrec_daily_restore', { id: ev.target.dataset.restore }, '復元');
+      }
+    });
+    bg.addEventListener('keydown', ev => { if (ev.key === 'Escape') bg.remove(); });
+    document.querySelector('.tenrec-wrap').appendChild(bg);
+    bg.querySelector('[data-close]').focus();
   }
 
   // ── 執行者の自動補完 ──
@@ -601,45 +979,32 @@
   }
 
   function autoFillExecs(ymd) {
-    const day = getOrCreateDay(ymd);
-    let changed = false;
-    day.entries.forEach((e, i) => {
+    getOrCreateDay(ymd).entries.filter(isVisible).forEach(e => {
+      const values = {};
       PFXS.forEach(p => {
-        if (!e[p + 'Exec'] && e[p + 'Time']) {
-          e[p + 'Exec'] = resolveExec(ymd, e[p + 'Time']);
-          if (e[p + 'Exec']) { setRowSelect(i, p + 'Exec', e[p + 'Exec']); changed = true; }
-        }
+        if (val(e, p + 'Exec') || !val(e, p + 'Time')) return;
+        const exec = resolveExec(shiftYmd(ymd, Number(val(e, p + 'Day')) || 0), e[p + 'Time']);
+        if (exec) values[p + 'Exec'] = exec;
       });
+      if (Object.keys(values).length) updateEntry(ymd, e.rid, values);
     });
-    if (changed) saveDailyData(ymd);
   }
 
   // ── 月・日の移動 ──
-  async function loadDailyView() {
-    const val = document.getElementById('month-select').value;
-    if (!val) return;
-    const [y, m] = val.split('-');
-    await ensureMonthLoaded(y + m);
-    renderDailyView(y + m + '01');
-  }
-
-  async function moveDay(diff) {
-    const d = ymdToDate(currentDate);
-    d.setDate(d.getDate() + diff);
-    const ymd = dateToYMD(d);
+  async function showDay(ymd) {
     await ensureMonthLoaded(ymd.slice(0, 6));
     renderDailyView(ymd);
+    document.getElementById('month-select').value = ymd.slice(0, 4) + '-' + ymd.slice(4, 6);
+    // 月の一括取得から時間がたっていることがあるため、表示する日は読み直す
+    await refreshDay(ymd);
+  }
+  async function loadDailyView() {
+    const v = document.getElementById('month-select').value;
+    if (v) await showDay(v.replace('-', '') + '01');
   }
 
-  // ── 確認モーダル ──
-  function showModal(title, msg, onOk) {
-    document.getElementById('modal-title').textContent = title;
-    document.getElementById('modal-msg').textContent = msg;
-    document.getElementById('modal-ok').onclick = () => { onOk(); closeModal(); };
-    document.getElementById('modal').classList.add('open');
-  }
-  function closeModal() {
-    document.getElementById('modal').classList.remove('open');
+  function moveDay(diff) {
+    return showDay(shiftYmd(currentDate, diff));
   }
 
   // ============================================================
@@ -650,7 +1015,65 @@
     return `統括: ${day.supervisor || '　'} / 運行管理者: ${day.manager || '　'} ${day.manager2 || '　'} / 補助者: ${day.helper || '　'} ${day.helper2 || '　'}`;
   }
 
-  function openPrintWin(docTitle, pages) {
+  /** 印刷する点呼時間。稼働日と違う日に実施したものは、必ず月日を付ける */
+  function printTime(e, p, workYmd) {
+    const time = val(e, p + 'Time');
+    const n = Number(val(e, p + 'Day')) || 0;
+    return time && n ? `${mdLabel(shiftYmd(workYmd, n))}<br>${esc(time)}` : esc(time);
+  }
+
+  /**
+   * 1ページ分の行を作る。
+   * mode 'start'：始業日の表に、翌日以降の点呼も載せる
+   * mode 'actual'：点呼を実施した日の表に載せる（翌日の乗務後点呼は、翌日のページに出る）
+   */
+  function printRows(ymd, mode, base) {
+    const rows = [];
+    const pick = (workYmd, show) => {
+      const day = dailyData[workYmd];
+      ((day && day.entries) || []).forEach(e => {
+        if (base && e.base !== base) return;
+        if (!(e.car || e.driver || e.dest || PFXS.some(p => e[p + 'Time']))) return;
+        const points = PFXS.map(p => show(Number(val(e, p + 'Day')) || 0, p, e));
+        if (workYmd !== ymd && !points.some(Boolean)) return;
+        rows.push({ e, workYmd, points });
+      });
+    };
+    if (mode === 'actual') {
+      for (let n = MAX_DAY; n > 0; n--) pick(shiftYmd(ymd, -n), (d, p, e) => d === n && !!val(e, p + 'Time'));
+      pick(ymd, d => d === 0);
+    } else {
+      pick(ymd, () => true);
+    }
+    return rows;
+  }
+
+  const NOTE3 = {
+    start: '記録は、乗務前点呼を実施した日の表に記載する。翌日以降に実施した点呼は、点呼時間に実施した月日を付けて示す。',
+    actual: '記録は 00:00～24:00 の間に実施した各点呼の実施状況を記載すること。',
+  };
+
+  function printOptions() {
+    const mode = document.getElementById('print-mode').value;
+    try { localStorage.setItem('tenrec_print_mode', mode); } catch (e) { /* 保存できなくても印刷はできる */ }
+    return { mode, base: currentBase };
+  }
+
+  /** 印刷してよい状態か。未保存や拠点未設定の行があれば知らせる */
+  async function readyToPrint(ymds, base) {
+    if (saver.queue.length) { alert('保存が終わっていない入力があります。保存してから印刷してください。'); return false; }
+    if (!base) return true;
+    const n = ymds.reduce((t, d) => t + ((dailyData[d] && dailyData[d].entries) || []).filter(e => !e.base && !isBlank(e)).length, 0);
+    if (!n) return true;
+    const r = await dialog({
+      title: '拠点が未設定の行があります',
+      message: `拠点が未設定の行が ${n} 件あり、「${base}」の印刷には載りません。`,
+      buttons: [['', '戻る', 'btn-secondary'], ['ok', 'このまま印刷', 'btn-primary']]
+    });
+    return !!r.value;
+  }
+
+  function openPrintWin(docTitle, pages, mode) {
     let bodyHTML = '';
     pages.forEach((page, pi) => {
       const isLast = pi === pages.length - 1;
@@ -674,20 +1097,21 @@
       GROUPS.forEach(g => { bodyHTML += `<th class="bg-${g.bg}">使用有無</th><th class="bg-${g.bg}">測定結果</th>`; });
       bodyHTML += '</tr></thead><tbody>';
 
-      const entries = (page.entries || []).filter(e => e.car || e.driver || e.dest || PFXS.some(p => e[p + 'Time']));
-      if (!entries.length) {
-        bodyHTML += `<tr><td colspan="48" style="text-align:center;color:#aaa;padding:4px;">記録なし</td></tr>`;
+      if (!page.rows.length) {
+        bodyHTML += `<tr><td colspan="47" style="text-align:center;color:#aaa;padding:4px;">記録なし</td></tr>`;
       } else {
-        entries.forEach((e, i) => {
-          bodyHTML += `<tr><td>${i + 1}</td><td>${esc(e.car)}</td><td>${esc(e.driver)}</td><td>${esc(e.dest)}</td>`;
-          PFXS.forEach(p => {
-            bodyHTML += `<td>${esc(e[p + 'Method'])}</td><td>${esc(e[p + 'Alco'])}</td><td>${esc(e[p + 'AlcoVal'])}</td><td>${esc(e[p + 'Kakunin'])}</td><td>${esc(e[p + 'Time'])}</td><td>${esc(e[p + 'Exec'])}</td>`;
+        page.rows.forEach(({ e, workYmd, points }, i) => {
+          const carried = workYmd !== page.ymd;
+          bodyHTML += `<tr><td>${i + 1}</td><td>${esc(e.car)}</td><td>${esc(e.driver)}${carried ? `<br>（${mdLabel(workYmd)}始業）` : ''}</td><td>${esc(e.dest)}</td>`;
+          PFXS.forEach((p, k) => {
+            if (!points[k]) { bodyHTML += '<td></td><td></td><td></td><td></td><td></td><td></td>'; return; }
+            bodyHTML += `<td>${esc(e[p + 'Method'])}</td><td>${esc(e[p + 'Alco'])}</td><td>${esc(e[p + 'AlcoVal'])}</td><td>${esc(e[p + 'Kakunin'])}</td><td>${mode === 'actual' ? esc(e[p + 'Time']) : printTime(e, p, workYmd)}</td><td>${esc(e[p + 'Exec'])}</td>`;
           });
-          bodyHTML += `<td>${esc(e.note)}</td></tr>`;
+          bodyHTML += `<td>${carried ? '' : esc(e.note)}</td></tr>`;
         });
       }
       bodyHTML += '</tbody></table>';
-      bodyHTML += `<div class="footer-note">注1：確認事項は、①酒気帯びの有無　②運転者の疾病、疲労等の状況、睡眠不足の状況　③日常点検の状況　④その他必要な事項（携帯用アルコール検知器、免許証、検査証、運行指示書、乗務記録、チャート紙等の携行状況等）　⑤自動車、道路及び運行の状況　⑥交替運転者に対する通告　⑦その他必要な事項（事故・違反・乗客の異常。遺失物等の有無及び乗務記録・チャート紙等の記載状況等）とする。<br>注2：点呼方法欄中、[対面]とは対面による点呼方法を示し、[電話]とは電話等での間接的な点呼方法を示す。<br>注3：記録は 00:00～24:00 の間に実施した各点呼の実施状況を記載すること。</div>`;
+      bodyHTML += `<div class="footer-note">注1：確認事項は、①酒気帯びの有無　②運転者の疾病、疲労等の状況、睡眠不足の状況　③日常点検の状況　④その他必要な事項（携帯用アルコール検知器、免許証、検査証、運行指示書、乗務記録、チャート紙等の携行状況等）　⑤自動車、道路及び運行の状況　⑥交替運転者に対する通告　⑦その他必要な事項（事故・違反・乗客の異常。遺失物等の有無及び乗務記録・チャート紙等の記載状況等）とする。<br>注2：点呼方法欄中、[対面]とは対面による点呼方法を示し、[電話]とは電話等での間接的な点呼方法を示す。<br>注3：${NOTE3[mode]}</div>`;
       bodyHTML += '</div>';
     });
 
@@ -743,12 +1167,20 @@ window.onload = function() {
     win.document.close();
   }
 
-  function printDaily() {
-    const day = dailyData[currentDate] || {};
-    const titleStr = `${currentDate.slice(0, 4)}-${currentDate.slice(4, 6)}-${currentDate.slice(6, 8)}　${formatDateJa(currentDate)}`;
+  /** 実施日の表に載せる場合に必要な、前の月の末尾も読み込む */
+  async function loadForPrint(ymStr, mode) {
+    if (!await ensureMonthLoaded(ymStr)) return false;
+    return mode !== 'actual' || ensureMonthLoaded(shiftYmd(ymStr + '01', -1).slice(0, 6));
+  }
+
+  async function printDaily() {
+    const ymd = currentDate;
+    const { mode, base } = printOptions();
+    if (!await readyToPrint([ymd], base) || !await loadForPrint(ymd.slice(0, 6), mode)) return;
+    const titleStr = `${ymd.slice(0, 4)}-${ymd.slice(4, 6)}-${ymd.slice(6, 8)}　${formatDateJa(ymd)}${base ? '　' + base : ''}`;
     openPrintWin('日次点呼記録　' + titleStr, [{
-      title: titleStr, execStr: execSummary(day), entries: day.entries || [], ymd: currentDate
-    }]);
+      title: titleStr, execStr: execSummary(dailyData[ymd]), rows: printRows(ymd, mode, base), ymd
+    }], mode);
   }
 
   function showPrintMonthModal() {
@@ -767,18 +1199,28 @@ window.onload = function() {
 
     const [y, m] = ym.split('-').map(Number);
     const ymStr = String(y) + String(m).padStart(2, '0');
-    await ensureMonthLoaded(ymStr);
+    const { mode, base } = printOptions();
+    if (saver.queue.length) { alert('保存が終わっていない入力があります。保存してから印刷してください。'); return; }
+    // ほかの人の入力も含めて印刷するため、読み直す
+    showLoading(true);
+    const loaded = await loadMonthData(ymStr) && await loadForPrint(ymStr, mode);
+    showLoading(false);
+    if (!loaded) return;
+    syncRows();
+    const ymds = Array.from({ length: getDaysInMonth(y, m) }, (_, i) => ymStr + String(i + 1).padStart(2, '0'));
+    if (!await readyToPrint(ymds, base)) return;
 
     const pages = [];
     for (let d = 1; d <= getDaysInMonth(y, m); d++) {
       const ymd = ymStr + String(d).padStart(2, '0');
       const day = dailyData[ymd];
-      if (scope === 'all' && (!day || !day.entries || !day.entries.length)) continue;
-      const titleStr = `${warekiYear(y)}${m}月${d}日（${WEEKDAY_JA[ymdToDate(ymd).getDay()]}）`;
-      pages.push({ title: titleStr, execStr: execSummary(day), entries: (day && day.entries) || [], ymd });
+      const rows = printRows(ymd, mode, base);
+      if (scope === 'all' && !rows.length) continue;
+      const titleStr = `${warekiYear(y)}${m}月${d}日（${WEEKDAY_JA[ymdToDate(ymd).getDay()]}）${base ? '　' + base : ''}`;
+      pages.push({ title: titleStr, execStr: execSummary(day), rows, ymd });
     }
     if (!pages.length) { alert(`${y}年${m}月にデータがありません。`); return; }
-    openPrintWin(`月次点呼記録　${y}年${m}月`, pages);
+    openPrintWin(`月次点呼記録　${y}年${m}月`, pages, mode);
   }
 
   async function initDailyPage() {
@@ -789,18 +1231,44 @@ window.onload = function() {
     document.getElementById('btn-print-month-open').addEventListener('click', showPrintMonthModal);
     document.getElementById('btn-print-month-cancel').addEventListener('click', closePrintMonthModal);
     document.getElementById('btn-print-month').addEventListener('click', printMonth);
-    document.getElementById('modal-cancel').addEventListener('click', closeModal);
+    document.getElementById('save-status').addEventListener('click', onStatusClick);
+    const baseSel = document.getElementById('base-select');
+    try {
+      const saved = localStorage.getItem('tenrec_base') || '';
+      if ((D.bases || []).includes(saved)) currentBase = saved;
+      const mode = localStorage.getItem('tenrec_print_mode');
+      if (NOTE3[mode]) document.getElementById('print-mode').value = mode;
+    } catch (e) { /* 初期値のまま */ }
+    baseSel.value = currentBase;
+    baseSel.addEventListener('change', function () {
+      currentBase = this.value;
+      try { localStorage.setItem('tenrec_base', currentBase); } catch (e) { /* 今回だけ有効 */ }
+      const queued = new Set(saver.queue.map(q => q.rid));
+      Object.values(dailyData).forEach(day => { day.entries = day.entries.filter(e => !e._local || queued.has(e.rid)); });
+      renderDailyView(currentDate);
+    });
+    window.addEventListener('beforeunload', ev => {
+      const a = document.activeElement;
+      const typing = CAN_EDIT && a && a.matches('#entry-tbody input') && a.value !== a.defaultValue;
+      if (saver.queue.length || typing) { ev.preventDefault(); ev.returnValue = ''; }
+    });
+    // ほかの人の入力を取り込む（1分ごと。保存待ちや確認画面があるときは行わない）
+    setInterval(() => {
+      if (!document.hidden && !saver.queue.length && !document.querySelector('.modal-bg.open')) refreshDay(currentDate).then(refreshCheck);
+    }, 60000);
 
     showLoading(true);
     try {
-      [execMaster, vehicleMaster] = await Promise.all([
+      [execMaster, vehicleMaster, employees] = await Promise.all([
         ajax('tenrec_exec_get_list'),
         ajax('tenrec_vehicle_get_list'),
+        ajax('tenrec_employee_get_list'),
       ]);
-      await loadMonthData(currentDate.slice(0, 6));
+      if (!await loadMonthData(currentDate.slice(0, 6))) throw new Error('month');
     } catch (e) {
-      console.error('データ読み込みエラー:', e);
-      alert('データの読み込みに失敗しました。ページを再読み込みしてください。');
+      // 記録を読めていない状態で入力させない
+      document.getElementById('daily-content').innerHTML = '<div class="alert alert-warn">データの読み込みに失敗しました。ページを再読み込みしてください。</div>';
+      return;
     } finally {
       showLoading(false);
     }
@@ -838,7 +1306,11 @@ window.onload = function() {
         to: to.replace('-', '') + String(getDaysInMonth(ty, tm)).padStart(2, '0'),
       });
       Object.assign(dailyData, data || {});
-    } catch (e) { console.error(e); }
+    } catch (e) {
+      showLoading(false);
+      alert('データの読み込みに失敗しました。' + e.message);
+      return;
+    }
     showLoading(false);
 
     const rows = [];
@@ -853,9 +1325,11 @@ window.onload = function() {
           car: e.car,
           driver: e.driver,
           dest: e.dest,
+          empCode: e.empCode || '',
+          base: e.base || '',
           startTime: e[START_PREFIX + 'Time'] || '',
           startMethod: e[START_PREFIX + 'Method'] || '',
-          endTime: lastEndPfx ? (e[lastEndPfx + 'Time'] || '') : '',
+          endTime: lastEndPfx ? hm(pointMinutes(e, lastEndPfx)) : '',  // 翌日は 26:30 の形式
           endMethod: lastEndPfx ? (e[lastEndPfx + 'Method'] || '') : '',
           supervisor: day.supervisor,
           manager: day.manager,
@@ -887,7 +1361,7 @@ window.onload = function() {
       <thead><tr>
         <th>日付</th><th>車番</th><th>運転者</th><th>行き先</th>
         <th>乗務前点呼時間</th><th>乗務後点呼時間</th>
-        <th>統括管理者</th><th>運行管理者</th><th>運行管理者②</th><th>補助者</th><th>補助者②</th>
+        <th>統括管理者</th><th>運行管理者</th><th>運行管理者②</th><th>補助者</th><th>補助者②</th><th>社員コード</th><th>拠点</th>
       </tr></thead><tbody>`;
     for (const r of rows) {
       html += `<tr>
@@ -895,7 +1369,7 @@ window.onload = function() {
         <td>${cell(r.car)}</td><td>${cell(r.driver)}</td><td>${cell(r.dest)}</td>
         <td class="td-mono">${cell(r.startTime)}</td><td class="td-mono">${cell(r.endTime)}</td>
         <td>${cell(r.supervisor)}</td><td>${cell(r.manager)}</td><td>${cell(r.manager2)}</td>
-        <td>${cell(r.helper)}</td><td>${cell(r.helper2)}</td>
+        <td>${cell(r.helper)}</td><td>${cell(r.helper2)}</td><td>${cell(r.empCode)}</td><td>${cell(r.base)}</td>
       </tr>`;
     }
     html += '</tbody></table></div>';
@@ -904,13 +1378,13 @@ window.onload = function() {
 
   function exportListCSV() {
     if (!listRows.length) { alert('先に集計を実行してください。'); return; }
-    const header = ['日付', '車番', '運転者', '行き先', '乗務前点呼時間', '乗務後点呼時間', '統括管理者', '運行管理者', '運行管理者②', '補助者', '補助者②'];
+    const header = ['日付', '車番', '運転者', '行き先', '乗務前点呼時間', '乗務後点呼時間', '統括管理者', '運行管理者', '運行管理者②', '補助者', '補助者②', '社員コード', '拠点'];
     const lines = [header.join(',')];
     for (const r of listRows) {
       lines.push([
         `${r.date.slice(0, 4)}/${r.date.slice(4, 6)}/${r.date.slice(6, 8)}`,
         r.car, r.driver, r.dest, r.startTime, r.endTime,
-        r.supervisor, r.manager, r.manager2, r.helper, r.helper2,
+        r.supervisor, r.manager, r.manager2, r.helper, r.helper2, r.empCode, r.base,
       ].map(v => `"${String(v || '').replace(/"/g, '""')}"`).join(','));
     }
     downloadCSV(lines.join('\n'), `点呼記録リスト_${new Date().toISOString().slice(0, 10)}.csv`);
