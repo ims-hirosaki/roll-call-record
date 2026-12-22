@@ -1,5 +1,5 @@
 === 点呼記録システム ===
-Version: 2.3.0
+Version: 2.4.0
 
 == 概要 ==
 日毎の点呼記録簿・リスト集計・日常点検表・マスタ（執行者／車両）を管理する WordPress 管理画面プラグイン。
@@ -12,8 +12,8 @@ v2.2.0 で、勤怠計算の元データとして使えるように入力と保�
 
 v2.3.0 で、日毎点呼記録に在籍中の社員を最初から並べるようにした。
   ・所属・いつもの車番・氏名を入れた行を表示する。入力するまで保存・印刷しない
-  ・「休み」にした人は、その日の一覧から全員の画面で隠れる（wp_tenrec_dayoff。勤怠管理の休日とは連動しない）
-  ・点呼をしない人は「マスタ管理 → 社員・いつもの車番」で一覧から外せる（option: tenrec_roster_excluded）
+  ・「表示する社員を選ぶ」でチェックを外した人は、その日の一覧に出ない（全員の画面に反映。勤怠管理の休日とは連動しない）
+    日ごとの選択は wp_tenrec_dayoff（shown）、毎日の初期設定は option: tenrec_roster_excluded
 
 == 更新時の注意 ==
 v2.1 以前の画面を開いたままだと保存できない（古い画面には保存エラーが表示されない）。
@@ -41,7 +41,7 @@ roll-call-record/
 │   ├── class-history.php          ← 訂正履歴（wp_tenrec_history）
 │   ├── class-exec.php             ← 執行者マスタ（wp_tenrec_execs）
 │   ├── class-vehicle.php          ← 車両マスタ（wp_tenrec_vehicles）・社員マスタ照会
-│   ├── class-roster.php           ← 最初から並べる社員・いつもの車番・休み
+│   ├── class-roster.php           ← いつもの車番・表示する社員の選択
 │   └── class-vehicle-type.php     ← 車種リスト（option: tenrec_vehicle_types）
 ├── admin/
 │   ├── class-admin-menu.php       ← メニュー・アセット読み込み・AJAX アクション登録
@@ -73,7 +73,7 @@ roll-call-record/
   tenrec_daily_save_row / tenrec_daily_save_staff / tenrec_daily_delete_row
   tenrec_daily_clear / tenrec_daily_copy_prev / tenrec_daily_restore
   （tenrec_daily_save / tenrec_daily_delete は v2.1 以前の画面用。常にエラーを返す）
-  tenrec_roster_day_off（ymd, ids, off）/ tenrec_roster_exclude（id, excluded）
+  tenrec_roster_select（ymd, hide, show）/ tenrec_roster_set_default（hide）
   tenrec_exec_save / tenrec_exec_delete
   tenrec_vehicle_save / tenrec_vehicle_delete / tenrec_vehicle_bulk（CSV 取込）
   tenrec_lookup_employee（社員コード → 氏名・電話）

@@ -8,7 +8,6 @@
     <div class="tab-bar">
         <button type="button" class="tab-btn active" data-tab="tab-exec">執行者マスタ</button>
         <button type="button" class="tab-btn" data-tab="tab-vehicle">車両・運転者マスタ</button>
-        <button type="button" class="tab-btn" data-tab="tab-roster">社員・いつもの車番</button>
     </div>
 
     <!-- 執行者マスタ -->
@@ -88,20 +87,10 @@
                 <button type="button" class="btn btn-primary" id="veh-save-btn">＋ 追加</button>
             </div>
         </div>
+        <?php if ( class_exists( 'FA_Boarding_Name' ) ) : ?>
+            <div class="alert alert-info">点呼画面に最初から入る車番と氏名は、フェリー手当の<a href="<?php echo esc_url( admin_url( 'admin.php?page=ferry-allowance-master&tab=boarding-names' ) ); ?>">「乗車名マスタ」</a>を優先します。そこに登録がない車両だけ、この表の「乗務員」を使います。</div>
+        <?php endif; ?>
+        <p id="vehicle-note" class="vehicle-note" role="status"></p>
         <div id="vehicle-table"></div>
-    </div>
-
-    <!-- 社員・いつもの車番 -->
-    <div class="tab-content" id="tab-roster">
-        <div class="card">
-            <div class="card-title">👥 日毎点呼記録に最初から並べる社員</div>
-            <p>在籍中の社員が、所属・いつもの車番・氏名の入った状態で並びます。点呼をしない人は、チェックを外すと並ばなくなります（全日共通）。</p>
-            <?php if ( class_exists( 'FA_Boarding_Name' ) ) : ?>
-                <p>いつもの車番は、フェリー手当の<a href="<?php echo esc_url( admin_url( 'admin.php?page=ferry-allowance-master&tab=boarding-names' ) ); ?>">「乗車名マスタ」</a>の登録を使います。変更もそちらで行ってください。登録がない人は「車両・運転者マスタ」の氏名で補います。</p>
-            <?php else : ?>
-                <p>フェリー手当のプラグインが有効でないため、いつもの車番は「車両・運転者マスタ」の氏名から決めています。</p>
-            <?php endif; ?>
-        </div>
-        <div id="roster-table"></div>
     </div>
 </div>

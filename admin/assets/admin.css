@@ -398,11 +398,9 @@
   color: #60a5fa;
 }
 
-/* ── 社員一覧（未入力の行・休み） ── */
+/* ── 社員一覧（未入力の行・表示する社員の選択） ── */
 .tenrec-wrap #entry-table tr.is-draft td { background: #f8fafc; }
-.tenrec-wrap #entry-table tr.is-off td { background: #e2e8f0; opacity: .7; }
 .tenrec-wrap .aff-cell { white-space: nowrap; font-size: 12px; }
-.tenrec-wrap .btn-off { white-space: nowrap; }
 .tenrec-wrap .row-count { margin: 0 12px; font-weight: 400; font-size: 12px; color: var(--text-dim); }
 /* 人数が多くても、見出しと氏名が見えたままになるようにする */
 .tenrec-wrap .entry-wrap { max-height: 78vh; overflow: auto; }
@@ -410,4 +408,13 @@
 .tenrec-wrap #entry-table .col-driver { position: sticky; left: 0; z-index: 2; }
 .tenrec-wrap #entry-table td.col-driver { background: var(--surface); box-shadow: 1px 0 0 var(--border), inset 0 -1px 0 var(--border); }
 .tenrec-wrap #entry-table tr.is-draft td.col-driver { background: #f8fafc; }
-.tenrec-wrap #entry-table tr.is-off td.col-driver { background: #e2e8f0; opacity: 1; }
+.tenrec-wrap .pick-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.tenrec-wrap .pick-tools input[type="search"] { width: 220px; }
+.tenrec-wrap .pick-list { max-height: 52vh; overflow: auto; border: 1px solid var(--border); border-radius: 6px; padding: 8px 12px; margin-bottom: 12px; }
+.tenrec-wrap .pick-group { margin: 0 0 12px; padding: 0; border: 0; }
+.tenrec-wrap .pick-group legend { width: 100%; padding: 4px 0; font-weight: 700; font-size: 13px; border-bottom: 1px solid var(--border); margin-bottom: 6px; }
+.tenrec-wrap .pick-item { display: inline-block; width: 210px; padding: 4px 0; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: top; }
+.tenrec-wrap .pick-item small { margin-left: 6px; color: #15803d; }
+.tenrec-wrap .pick-default { display: block; font-size: 13px; margin-bottom: 14px; }
+.tenrec-wrap .vehicle-note:empty { display: none; }
+.tenrec-wrap .vehicle-note { color: #b45309; font-size: 13px; }

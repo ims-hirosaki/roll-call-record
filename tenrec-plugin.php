@@ -2,7 +2,7 @@
 /**
  * Plugin Name: 点呼記録システム
  * Description: 有限会社たんぽぽ運送 — 点呼記録・日常点検表・執行者／車両マスタの管理
- * Version:     2.3.0
+ * Version:     2.4.0
  * Author:      たんぽぽ運送システム
  * Text Domain: tenrec
  *
@@ -14,7 +14,7 @@
 if ( ! defined( 'ABSPATH' ) ) exit;
 
 // ── 定数 ─────────────────────────────────────────────
-define( 'TENREC_VERSION',    '2.3.0' );
+define( 'TENREC_VERSION',    '2.4.0' );
 define( 'TENREC_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'TENREC_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 

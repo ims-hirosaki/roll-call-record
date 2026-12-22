@@ -23,9 +23,8 @@
         </label>
         <label class="tenrec-inline-field" data-roster-only>表示
             <select id="view-select">
-                <option value="all">全員（休みを除く）</option>
+                <option value="all">未入力の人も表示</option>
                 <option value="done">入力済みだけ</option>
-                <option value="off">休みの人も表示</option>
             </select>
         </label>
         <div class="month-picker-right">
