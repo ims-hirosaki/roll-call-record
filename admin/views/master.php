@@ -8,6 +8,7 @@
     <div class="tab-bar">
         <button type="button" class="tab-btn active" data-tab="tab-exec">執行者マスタ</button>
         <button type="button" class="tab-btn" data-tab="tab-vehicle">車両・運転者マスタ</button>
+        <button type="button" class="tab-btn" data-tab="tab-base">拠点と所属</button>
     </div>
 
     <!-- 執行者マスタ -->
@@ -22,11 +23,16 @@
                 </div>
                 <div class="form-group"><label for="exec-start">開始時刻</label><input type="time" id="exec-start"></div>
                 <div class="form-group"><label for="exec-end">終了時刻</label><input type="time" id="exec-end"></div>
+                <div class="form-group">
+                    <label for="exec-base">拠点</label>
+                    <select id="exec-base"><option value="">全拠点</option></select>
+                </div>
                 <div class="form-group form-group-actions">
                     <button type="button" class="btn btn-primary" id="btn-add-exec">＋ 追加</button>
                 </div>
             </div>
         </div>
+        <p id="exec-note" class="vehicle-note" role="status"></p>
         <div id="exec-table"></div>
     </div>
 
@@ -80,6 +86,10 @@
                     <label for="veh-tel">携帯電話番号</label>
                     <input type="tel" id="veh-tel" placeholder="090-xxxx-xxxx">
                 </div>
+                <div class="form-group fg-w180">
+                    <label for="veh-base">拠点</label>
+                    <select id="veh-base"><option value="">自動（乗務員の所属）</option></select>
+                </div>
             </div>
 
             <div class="form-actions">
@@ -90,5 +100,22 @@
         <div class="alert alert-info">点呼画面に最初から入る車番と氏名は、この表の「乗務員」から取ります。乗務員が空欄の車両は、氏名が入りません。</div>
         <p id="vehicle-note" class="vehicle-note" role="status"></p>
         <div id="vehicle-table"></div>
+    </div>
+
+    <!-- 所属の拠点 -->
+    <div class="tab-content" id="tab-base">
+        <div class="card">
+            <div class="card-title">🏢 拠点</div>
+            <div class="form-row">
+                <div class="form-group"><label for="base-name">新しい拠点の名前</label><input type="text" id="base-name" maxlength="20" placeholder="例：仙台"></div>
+                <div class="form-group form-group-actions"><button type="button" class="btn btn-primary" id="btn-add-base">＋ 追加</button></div>
+            </div>
+            <p id="base-error" class="alert alert-warn" role="alert" hidden></p>
+            <div id="base-table"></div>
+            <p class="row-count">廃止すると、拠点の選択画面に出なくなり、新しい入力もできません。過去の記録は「全拠点をまとめて見る」から見る・印刷ができます。名前の変更はできません。</p>
+        </div>
+        <div class="alert alert-info">点呼画面で拠点を選ぶと、ここでその拠点にした所属の社員だけが並びます。変更はすぐに保存されます。</div>
+        <p id="aff-note" class="vehicle-note" role="status"></p>
+        <div id="aff-table"></div>
     </div>
 </div>

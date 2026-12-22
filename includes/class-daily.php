@@ -37,12 +37,6 @@ class TENREC_Daily {
         return (bool) preg_match( '/^\d{8}$/', (string) $ymd );
     }
 
-    /** 拠点の選択肢（option: tenrec_bases で変更できる） */
-    public static function bases() {
-        $bases = get_option( 'tenrec_bases', array( '本社', '札幌', '熊本' ) );
-        return is_array( $bases ) ? array_values( array_filter( array_map( 'strval', $bases ) ) ) : array();
-    }
-
     /** 新しい運行記録 1 行（admin.js の emptyEntry と同じ内容にすること） */
     public static function empty_entry() {
         $e = array( 'car' => '', 'driver' => '', 'dest' => '' );
@@ -71,6 +65,8 @@ class TENREC_Daily {
         }
         $entries          = json_decode( $row['entries'], true );
         $day['entries']   = self::with_rids( is_array( $entries ) ? $entries : array() );
+        $staff            = json_decode( (string) ( $row['staff'] ?? '' ), true );
+        $day['staff']     = is_array( $staff ) ? $staff : array();
         $day['updatedAt'] = (string) $row['updated_at'];
         return $day;
     }
@@ -96,13 +92,13 @@ class TENREC_Daily {
     /**
      * 期間内の日次記録を取得する。
      *
-     * @return array [ 'YYYYMMDD' => [ supervisor, manager, manager2, helper, helper2, entries, updatedAt ] ]
+     * @return array [ 'YYYYMMDD' => [ supervisor, manager, manager2, helper, helper2, staff, entries, updatedAt ] ]
      */
     public static function get_range( $from, $to ) {
         global $wpdb;
         $table = self::table();
         $rows  = $wpdb->get_results( $wpdb->prepare(
-            "SELECT ymd, supervisor, manager, manager2, helper, helper2, entries, updated_at FROM {$table} WHERE ymd BETWEEN %s AND %s ORDER BY ymd",
+            "SELECT ymd, supervisor, manager, manager2, helper, helper2, entries, staff, updated_at FROM {$table} WHERE ymd BETWEEN %s AND %s ORDER BY ymd",
             $from, $to
         ), ARRAY_A );
 
@@ -120,14 +116,24 @@ class TENREC_Daily {
         global $wpdb;
         $table = self::table();
         $row   = $wpdb->get_row( $wpdb->prepare(
-            "SELECT supervisor, manager, manager2, helper, helper2, entries, updated_at FROM {$table} WHERE ymd = %s",
+            "SELECT supervisor, manager, manager2, helper, helper2, entries, staff, updated_at FROM {$table} WHERE ymd = %s",
             $ymd
         ), ARRAY_A );
         return $row ? self::format_row( $row ) : null;
     }
 
     private static function empty_day() {
-        return array_fill_keys( self::STAFF_FIELDS, '' ) + array( 'entries' => array(), 'updatedAt' => '' );
+        return array_fill_keys( self::STAFF_FIELDS, '' ) + array( 'staff' => array(), 'entries' => array(), 'updatedAt' => '' );
+    }
+
+    /** その拠点の点呼執行者。拠点ごとの記録がない日（v2.5.0 以前）は、全拠点共通だった記録を使う */
+    private static function staff_of( $day, $base ) {
+        $src = isset( $day['staff'][ $base ] ) && is_array( $day['staff'][ $base ] ) ? $day['staff'][ $base ] : $day;
+        $out = array();
+        foreach ( self::STAFF_FIELDS as $f ) {
+            $out[ $f ] = isset( $src[ $f ] ) ? (string) $src[ $f ] : '';
+        }
+        return $out;
     }
 
     // ── 書き込み ─────────────────────────────────────────
@@ -188,11 +194,12 @@ class TENREC_Daily {
             $values[] = $day[ $f ];
         }
         $values[] = wp_json_encode( array_values( $day['entries'] ) );
+        $values[] = wp_json_encode( (object) $day['staff'] );
 
         return $wpdb->query( $wpdb->prepare(
-            "INSERT INTO {$table} (ymd, supervisor, manager, manager2, helper, helper2, entries)
-             VALUES (%s, %s, %s, %s, %s, %s, %s)
-             ON DUPLICATE KEY UPDATE supervisor=%s, manager=%s, manager2=%s, helper=%s, helper2=%s, entries=%s",
+            "INSERT INTO {$table} (ymd, supervisor, manager, manager2, helper, helper2, entries, staff)
+             VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+             ON DUPLICATE KEY UPDATE supervisor=%s, manager=%s, manager2=%s, helper=%s, helper2=%s, entries=%s, staff=%s",
             array_merge( array( $ymd ), $values, $values )
         ) );
     }
@@ -327,19 +334,21 @@ class TENREC_Daily {
         } );
     }
 
-    /** 点呼執行者の1項目を保存する */
-    public static function save_staff( $ymd, $field, $from, $to ) {
-        return self::mutate( $ymd, '', function ( $day ) use ( $field, $from, $to ) {
-            $conflict = self::conflicts( $day, array( $field => array( 'from' => $from, 'to' => $to ) ) );
+    /** 点呼執行者の1項目を、拠点ごとに保存する */
+    public static function save_staff( $ymd, $base, $field, $from, $to ) {
+        return self::mutate( $ymd, '', function ( $day ) use ( $base, $field, $from, $to ) {
+            $staff    = self::staff_of( $day, $base );
+            $conflict = self::conflicts( $staff, array( $field => array( 'from' => $from, 'to' => $to ) ) );
             if ( $conflict ) {
                 return self::error( 'conflict', 'ほかの人が先に変更しました。', array( 'current' => $conflict, 'by' => '' ) );
             }
-            if ( $day[ $field ] === $to ) {
+            if ( $staff[ $field ] === $to ) {
                 return array( 'day' => $day, 'log' => array() );
             }
-            $before        = array( $field => $day[ $field ] );
-            $day[ $field ] = $to;
-            return array( 'day' => $day, 'log' => array( array( '', 'staff_update', $before, array( $field => $to ) ) ) );
+            $before                = array( $field => $staff[ $field ] );
+            $staff[ $field ]       = $to;
+            $day['staff'][ $base ] = $staff;
+            return array( 'day' => $day, 'log' => array( array( '', 'staff_update', $before, array( $field => $to, 'base' => $base ) ) ) );
         } );
     }
 
@@ -370,37 +379,29 @@ class TENREC_Daily {
     }
 
     /**
-     * 1日分を消す。拠点を指定した場合は、その拠点の行だけを消し、執行者は残す。
+     * その拠点の1日分（行と点呼執行者）を消す。ほかの拠点の記録は残す。
      */
     public static function clear( $ymd, $base, $reason ) {
         if ( '' === $reason ) {
             return self::error( 'reason_required', 'クリアします。理由を入力してください。' );
         }
-        return self::mutate( $ymd, $reason, function ( $day ) use ( $ymd, $base ) {
+        return self::mutate( $ymd, $reason, function ( $day ) use ( $base ) {
             $removed = array();
             $kept    = array();
             foreach ( $day['entries'] as $e ) {
-                if ( '' === $base || ( isset( $e['base'] ) && $e['base'] === $base ) ) {
+                if ( isset( $e['base'] ) && $e['base'] === $base ) {
                     $removed[] = $e;
                 } else {
                     $kept[] = $e;
                 }
             }
-            // 担当外の人の記録を、見えないまま消さないようにする
-            $unseen = count( TENREC_Roster::hidden_rows( $ymd, $removed ) );
-            if ( $unseen ) {
-                return self::error( 'hidden_rows', "画面に表示していない人の記録が {$unseen} 行あります。拠点を選ぶか、「表示する社員を選ぶ」で表示してから操作してください。" );
-            }
-            $before = array( 'entries' => $removed );
-            if ( '' === $base ) {
-                $before['staff'] = array_intersect_key( $day, array_flip( self::STAFF_FIELDS ) );
-                $day             = self::empty_day();
-            }
-            if ( ! $removed && ( empty( $before['staff'] ) || ! array_filter( $before['staff'] ) ) ) {
+            $staff = self::staff_of( $day, $base );
+            if ( ! $removed && ! array_filter( $staff ) ) {
                 return array( 'day' => $day, 'log' => array() );
             }
-            $day['entries'] = $kept;
-            return array( 'day' => $day, 'log' => array( array( '', 'day_clear', $before, array( 'base' => $base ) ) ) );
+            $day['staff'][ $base ] = array_fill_keys( self::STAFF_FIELDS, '' );
+            $day['entries']        = $kept;
+            return array( 'day' => $day, 'log' => array( array( '', 'day_clear', array( 'entries' => $removed, 'staff' => $staff ), array( 'base' => $base ) ) ) );
         } );
     }
 
@@ -413,7 +414,7 @@ class TENREC_Daily {
         $prev     = self::get_one( $prev_ymd );
         $rows     = array();
         foreach ( $prev ? $prev['entries'] : array() as $e ) {
-            if ( ! self::is_blank( $e ) && ( '' === $base || ( isset( $e['base'] ) && $e['base'] === $base ) ) ) {
+            if ( ! self::is_blank( $e ) && isset( $e['base'] ) && $e['base'] === $base ) {
                 $rows[] = $e;
             }
         }
@@ -426,7 +427,7 @@ class TENREC_Daily {
             return $e ? TENREC_Employee::normalize_name( $e['name'] ) : '';
         }, TENREC_Roster::hidden( $ymd ) );
 
-        return self::mutate( $ymd, '', function ( $day ) use ( $prev, $rows, $hidden ) {
+        return self::mutate( $ymd, '', function ( $day ) use ( $prev, $rows, $hidden, $base ) {
             // 運転者がいる行は人で、いない行は車番と拠点で比べる
             $key = function ( $e ) {
                 $name = TENREC_Employee::normalize_name( $e['driver'] ?? '' );
@@ -447,19 +448,31 @@ class TENREC_Daily {
                 }
                 $added[] = self::stamp( $new );
             }
-            $staff = array();
-            foreach ( self::STAFF_FIELDS as $f ) {
-                if ( '' === $day[ $f ] && '' !== $prev[ $f ] ) {
-                    $day[ $f ]   = $prev[ $f ];
-                    $staff[ $f ] = $prev[ $f ];
-                }
-            }
+            $staff = self::fill_staff( $day, $base, self::staff_of( $prev, $base ) );
             if ( ! $added && ! $staff ) {
                 return array( 'day' => $day, 'log' => array() );
             }
             $day['entries'] = array_merge( $day['entries'], $added );
-            return array( 'day' => $day, 'log' => array( array( '', 'day_copy', array(), array( 'entries' => $added, 'staff' => $staff ) ) ) );
+            return array( 'day' => $day, 'log' => array( array( '', 'day_copy', array(), array( 'entries' => $added, 'staff' => $staff, 'base' => $base ) ) ) );
         } );
+    }
+
+    /** その拠点の点呼執行者のうち、空欄のところだけを埋める。埋めた項目を返す */
+    private static function fill_staff( &$day, $base, $values ) {
+        $staff  = self::staff_of( $day, $base );
+        $filled = array();
+        foreach ( self::STAFF_FIELDS as $f ) {
+            if ( '' === $staff[ $f ] && '' !== (string) ( $values[ $f ] ?? '' ) ) {
+                $staff[ $f ]  = (string) $values[ $f ];
+                $filled[ $f ] = $staff[ $f ];
+            }
+        }
+        if ( $filled && '' !== $base ) {
+            $day['staff'][ $base ] = $staff;
+        } elseif ( $filled ) {
+            $day = $staff + $day; // 拠点を分ける前の履歴からの復元
+        }
+        return $filled;
     }
 
     /**
@@ -487,18 +500,14 @@ class TENREC_Daily {
                 }
                 $added[] = $e;
             }
-            $staff = array();
-            foreach ( isset( $h['before']['staff'] ) ? $h['before']['staff'] : array() as $f => $v ) {
-                if ( in_array( $f, self::STAFF_FIELDS, true ) && '' === $day[ $f ] && '' !== $v ) {
-                    $day[ $f ]   = $v;
-                    $staff[ $f ] = $v;
-                }
-            }
+            // v2.5.0 以前に拠点を選んでクリアした履歴には、staff が入っていない
+            $base  = (string) ( $h['after']['base'] ?? '' );
+            $staff = self::fill_staff( $day, $base, $h['before']['staff'] ?? array() );
             if ( ! $added && ! $staff ) {
                 return self::error( 'restored', 'すでに復元されています。' );
             }
             $day['entries'] = array_merge( $day['entries'], $added );
-            return array( 'day' => $day, 'log' => array( array( '', 'restore', array(), array( 'entries' => $added, 'staff' => $staff, 'from' => $h['id'] ) ) ) );
+            return array( 'day' => $day, 'log' => array( array( '', 'restore', array(), array( 'entries' => $added, 'staff' => $staff, 'from' => $h['id'], 'base' => $base ) ) ) );
         } );
     }
 
@@ -514,6 +523,15 @@ class TENREC_Daily {
             ) );
         }
         wp_send_json_success( $result );
+    }
+
+    /** 操作する拠点。拠点の指定がない古い画面からの操作は断る */
+    private static function base_param() {
+        $base = TENREC_Ajax_Helper::text_param( 'base' );
+        if ( ! in_array( $base, TENREC_Base::active(), true ) ) {
+            wp_send_json_error( array( 'code' => 'base', 'message' => '拠点を選んでから操作してください。画面が古い場合は、再読み込みしてください。' ) );
+        }
+        return $base;
     }
 
     private static function reason_param() {
@@ -562,6 +580,9 @@ class TENREC_Daily {
                 wp_send_json_error( array( 'message' => '保存できない項目が含まれています。' ) );
             }
             $to      = sanitize_text_field( (string) $c['to'] );
+            if ( 'base' === $field && '' !== $to && '' === TENREC_Base::valid( $to ) ) {
+                wp_send_json_error( array( 'message' => "拠点「{$to}」は、廃止されたか、登録されていません。画面を再読み込みしてください。" ) );
+            }
             $invalid = self::validate_value( $field, $to );
             if ( '' !== $invalid ) {
                 wp_send_json_error( array( 'message' => $invalid ) );
@@ -571,13 +592,7 @@ class TENREC_Daily {
         if ( ! $changes ) {
             wp_send_json_error( array( 'message' => '変更内容がありません。' ) );
         }
-        $result = self::save_row( $ymd, $rid, $changes, '1' === TENREC_Ajax_Helper::text_param( 'isNew' ), self::reason_param() );
-        $emp_id = (int) ( $changes['empId']['to'] ?? 0 );
-        if ( $emp_id && ! is_wp_error( $result ) && in_array( $emp_id, TENREC_Roster::hidden( $ymd ), true ) ) {
-            // 表示していない人を運転者に選んだときは、その行が画面から消えないようにする
-            TENREC_Roster::select( $ymd, array( $emp_id ), true );
-        }
-        self::respond( $result );
+        self::respond( self::save_row( $ymd, $rid, $changes, '1' === TENREC_Ajax_Helper::text_param( 'isNew' ), self::reason_param() ) );
     }
 
     public static function ajax_save_staff() {
@@ -586,7 +601,7 @@ class TENREC_Daily {
         if ( ! in_array( $field, self::STAFF_FIELDS, true ) ) {
             wp_send_json_error( array( 'message' => '保存できない項目が含まれています。' ) );
         }
-        self::respond( self::save_staff( TENREC_Ajax_Helper::ymd_param(), $field, TENREC_Ajax_Helper::text_param( 'from' ), TENREC_Ajax_Helper::text_param( 'to' ) ) );
+        self::respond( self::save_staff( TENREC_Ajax_Helper::ymd_param(), self::base_param(), $field, TENREC_Ajax_Helper::text_param( 'from' ), TENREC_Ajax_Helper::text_param( 'to' ) ) );
     }
 
     public static function ajax_delete_row() {
@@ -596,12 +611,12 @@ class TENREC_Daily {
 
     public static function ajax_clear() {
         TENREC_Ajax_Helper::verify( TENREC_Caps::cap( TENREC_Caps::EDIT ) );
-        self::respond( self::clear( TENREC_Ajax_Helper::ymd_param(), TENREC_Ajax_Helper::text_param( 'base' ), self::reason_param() ) );
+        self::respond( self::clear( TENREC_Ajax_Helper::ymd_param(), self::base_param(), self::reason_param() ) );
     }
 
     public static function ajax_copy_prev() {
         TENREC_Ajax_Helper::verify( TENREC_Caps::cap( TENREC_Caps::EDIT ) );
-        self::respond( self::copy_prev( TENREC_Ajax_Helper::ymd_param(), TENREC_Ajax_Helper::text_param( 'base' ) ) );
+        self::respond( self::copy_prev( TENREC_Ajax_Helper::ymd_param(), self::base_param() ) );
     }
 
     public static function ajax_restore() {

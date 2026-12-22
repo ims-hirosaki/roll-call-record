@@ -7,7 +7,7 @@ if ( ! defined( 'ABSPATH' ) ) exit;
 class TENREC_DB_Install {
 
     /** スキーマのバージョン（テーブル構造を変えたときだけ上げる） */
-    const DB_VERSION = '1.4.0';
+    const DB_VERSION = '1.5.0';
 
     public static function install() {
         global $wpdb;
@@ -26,6 +26,7 @@ class TENREC_DB_Install {
             helper VARCHAR(100) DEFAULT '',
             helper2 VARCHAR(100) DEFAULT '',
             entries LONGTEXT NOT NULL DEFAULT '[]' COMMENT 'JSON array of entry objects',
+            staff LONGTEXT NULL COMMENT '拠点ごとの点呼執行者（JSON）',
             updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
             PRIMARY KEY (id),
             UNIQUE KEY ymd (ymd)
@@ -38,6 +39,7 @@ class TENREC_DB_Install {
             day_type VARCHAR(20) DEFAULT '全日',
             start_time VARCHAR(5) DEFAULT '',
             end_time VARCHAR(5) DEFAULT '',
+            base VARCHAR(50) NOT NULL DEFAULT '',
             sort_order INT DEFAULT 0,
             PRIMARY KEY (id)
         ) {$charset};";
@@ -53,6 +55,7 @@ class TENREC_DB_Install {
             vehicle_type VARCHAR(50) DEFAULT '',
             driver VARCHAR(100) DEFAULT '',
             tel VARCHAR(30) DEFAULT '',
+            base VARCHAR(50) NOT NULL DEFAULT '',
             sort_order INT DEFAULT 0,
             PRIMARY KEY (id)
         ) {$charset};";
@@ -74,7 +77,7 @@ class TENREC_DB_Install {
             KEY ymd (ymd)
         ) {$charset};";
 
-        // 表示する社員の選択（ユーザー・日ごと。shown = 0 は一覧に出さない）
+        // 表示する社員の選択（日ごと。shown = 0 は一覧に出さない。user_id は v2.5.0 の名残で、今は 0 だけを使う）
         $dayoff     = $wpdb->prefix . TENREC_TABLE_DAYOFF;
         $sql_dayoff = "CREATE TABLE IF NOT EXISTS {$dayoff} (
             ymd CHAR(8) NOT NULL,
@@ -112,13 +115,28 @@ class TENREC_DB_Install {
             }
         }
 
-        // v2.4.0 までは全員で1つの選択だった。選んだ本人の選択として引き継ぐ
+        // v2.4.0 以前の表
         $has_user_key = function () use ( $wpdb, $dayoff ) {
             return in_array( 'user_id', (array) $wpdb->get_col( "SHOW KEYS FROM {$dayoff} WHERE Key_name = 'PRIMARY'", 4 ), true );
         };
         if ( ! $has_user_key() ) {
             $wpdb->query( "ALTER TABLE {$dayoff} DROP PRIMARY KEY, ADD PRIMARY KEY (ymd, user_id, employee_id)" );
             if ( ! $has_user_key() ) {
+                return;
+            }
+        }
+
+        // v2.6.0：拠点ごとの点呼執行者・執行者マスタ・車両マスタ
+        foreach ( array(
+            array( $daily, 'staff', 'LONGTEXT NULL' ),
+            array( $execs, 'base', "VARCHAR(50) NOT NULL DEFAULT ''" ),
+            array( $vehicles, 'base', "VARCHAR(50) NOT NULL DEFAULT ''" ),
+        ) as $c ) {
+            if ( in_array( $c[1], (array) $wpdb->get_col( "SHOW COLUMNS FROM {$c[0]}", 0 ), true ) ) {
+                continue;
+            }
+            $wpdb->query( "ALTER TABLE {$c[0]} ADD COLUMN {$c[1]} {$c[2]}" );
+            if ( ! in_array( $c[1], (array) $wpdb->get_col( "SHOW COLUMNS FROM {$c[0]}", 0 ), true ) ) {
                 return;
             }
         }

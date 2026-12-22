@@ -1,5 +1,5 @@
 === 点呼記録システム ===
-Version: 2.5.0
+Version: 2.6.0
 
 == 概要 ==
 日毎の点呼記録簿・リスト集計・日常点検表・マスタ（執行者／車両）を管理する WordPress 管理画面プラグイン。
@@ -12,10 +12,15 @@ v2.2.0 で、勤怠計算の元データとして使えるように入力と保�
 
 v2.3.0 で、日毎点呼記録に在籍中の社員を最初から並べるようにした。
   ・所属・いつもの車番・氏名を入れた行を表示する。入力するまで保存・印刷しない
-  ・「表示する社員を選ぶ」でチェックを外した人は、その日の一覧に出ない（v2.5.0 から本人の画面だけ。勤怠管理の休日とは連動しない）
-    日ごとの選択は wp_tenrec_dayoff（ユーザーごと）、毎日の初期設定は user_meta: tenrec_roster_default
-    全員を外した所属は所属として覚えるため、あとから入社した人にも効く
-    自分の初期設定がない人には、v2.4.0 の共通設定（option: tenrec_roster_excluded）を使う
+  ・「表示する社員を選ぶ」でチェックを外した人は、その日の一覧に出ない（同じ拠点を開いている全員に反映。勤怠管理の休日とは連動しない）
+    日ごとの選択は wp_tenrec_dayoff（user_id = 0 の行だけを使う）、毎日の初期設定は option: tenrec_roster_excluded
+
+v2.6.0 で、拠点を選んでから入力する形にした。
+  ・admin.php?page=tenrec で拠点を選ぶ。&base=拠点名 で直接開ける（ブックマーク可）。&base=all は全拠点（見る・印刷だけ）
+  ・社員の拠点は所属で決まる（option: tenrec_aff_bases）。設定がなければ所属名に含まれる拠点名で決める
+  ・点呼執行者は拠点ごとに wp_tenrec_daily.staff へ保存する。以前の列（supervisor など）は過去の記録として残し、書き換えない
+  ・執行者マスタ・車両マスタに拠点を持たせた（空 = 全拠点、車両は乗務員の所属で決まる）
+  ・拠点はマスタ管理で追加・廃止できる（option: tenrec_bases / tenrec_bases_retired）。点呼記録に拠点名が入っているため、名前は変えられない
 
 == 更新時の注意 ==
 v2.1 以前の画面を開いたままだと保存できない（古い画面には保存エラーが表示されない）。
@@ -43,6 +48,7 @@ roll-call-record/
 │   ├── class-history.php          ← 訂正履歴（wp_tenrec_history）
 │   ├── class-exec.php             ← 執行者マスタ（wp_tenrec_execs）
 │   ├── class-vehicle.php          ← 車両マスタ（wp_tenrec_vehicles）・社員マスタ照会
+│   ├── class-base.php             ← 拠点の追加・廃止
 │   ├── class-roster.php           ← いつもの車番・表示する社員の選択
 │   └── class-vehicle-type.php     ← 車種リスト（option: tenrec_vehicle_types）
 ├── admin/
@@ -75,7 +81,8 @@ roll-call-record/
   tenrec_daily_save_row / tenrec_daily_save_staff / tenrec_daily_delete_row
   tenrec_daily_clear / tenrec_daily_copy_prev / tenrec_daily_restore
   （tenrec_daily_save / tenrec_daily_delete は v2.1 以前の画面用。常にエラーを返す）
-  tenrec_roster_select（ymd, hide, show）/ tenrec_roster_set_default（hide）
+  tenrec_roster_select（ymd, hide, show）/ tenrec_roster_set_default（hide, show）/ tenrec_roster_set_aff_base（aff, base）
+  tenrec_base_change（op, name）/ tenrec_exec_set_base（id, base）
   tenrec_exec_save / tenrec_exec_delete
   tenrec_vehicle_save / tenrec_vehicle_delete / tenrec_vehicle_bulk（CSV 取込）
   tenrec_lookup_employee（社員コード → 氏名・電話）
@@ -91,4 +98,4 @@ wp_tenrec_daily の entries（JSON）は勤怠管理プラグイン（attendance
 いつもの車番は、車両・運転者マスタの乗務員から取る（v2.5.0 からフェリー手当の乗車名マスタは使わない）。
 車両マスタにない車両は、車番の選択肢として車両管理（vehicle-manager）のテーブルから読む。読み取りだけで、書き込まない。
 
-拠点の選択肢は option: tenrec_bases（初期値 本社・札幌・熊本）。
+拠点の初期値は 本社・札幌・熊本。マスタ管理で変更する。

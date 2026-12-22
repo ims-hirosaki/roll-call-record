@@ -1,27 +1,34 @@
-<?php if ( ! defined( 'ABSPATH' ) ) exit; ?>
+<?php
+if ( ! defined( 'ABSPATH' ) ) exit;
+
+$tenrec_base     = (string) TENREC_Admin_Menu::current_base();
+$tenrec_readonly = '' === TENREC_Base::valid( $tenrec_base );
+?>
 <div class="wrap tenrec-wrap" id="tenrec-daily-page">
     <div class="tenrec-page-header">
-        <h1 class="tenrec-page-title">📋 日毎点呼記録</h1>
+        <h1 class="tenrec-page-title">📋 日毎点呼記録
+            <span class="base-badge"><?php echo esc_html( ( '' === $tenrec_base ? '全拠点' : $tenrec_base . ( $tenrec_readonly ? '【廃止】' : '' ) ) . ( $tenrec_readonly ? '（見る・印刷だけ）' : '' ) ); ?></span>
+            <a class="btn btn-secondary btn-sm" id="btn-change-base" href="<?php echo esc_url( admin_url( 'admin.php?page=tenrec' ) ); ?>">拠点を変える</a></h1>
         <div class="tenrec-today" id="tenrec-today"></div>
     </div>
+
+    <?php if ( '' === $tenrec_base && TENREC_Base::retired() ) : ?>
+        <p>廃止した拠点の記録：
+            <?php foreach ( TENREC_Base::retired() as $tenrec_name ) : ?>
+                <a href="<?php echo esc_url( TENREC_Admin_Menu::base_url( $tenrec_name ) ); ?>"><?php echo esc_html( $tenrec_name ); ?></a>
+            <?php endforeach; ?>
+        </p>
+    <?php endif; ?>
 
     <div class="month-picker">
         <input type="month" id="month-select" class="tenrec-month-input">
         <button type="button" class="btn btn-primary" id="btn-load-month">📅 月を選択</button>
         <button type="button" class="btn btn-secondary" id="btn-prev-day">◀ 前日</button>
         <button type="button" class="btn btn-secondary" id="btn-next-day">翌日 ▶</button>
-        <label class="tenrec-inline-field">拠点
-            <select id="base-select">
-                <option value="">全拠点</option>
-                <?php foreach ( TENREC_Daily::bases() as $base ) : ?>
-                    <option value="<?php echo esc_attr( $base ); ?>"><?php echo esc_html( $base ); ?></option>
-                <?php endforeach; ?>
-            </select>
-        </label>
         <label class="tenrec-inline-field" data-roster-only>所属
             <select id="aff-select"></select>
         </label>
-        <label class="tenrec-inline-field" data-roster-only>表示
+        <label class="tenrec-inline-field" data-roster-only<?php echo $tenrec_readonly ? ' hidden' : ''; ?>>表示
             <select id="view-select">
                 <option value="all">未入力の人も表示</option>
                 <option value="done">入力済みだけ</option>
