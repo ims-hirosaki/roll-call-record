@@ -2,7 +2,7 @@
 if ( ! defined( 'ABSPATH' ) ) exit;
 
 /**
- * 日毎点呼記録に最初から並べる社員の一覧（所属・いつもの車番・休み）
+ * 日毎点呼記録に最初から並べる社員の一覧（いつもの車番・表示する社員の選択）
  *
  * 車番と氏名の対応は、フェリー手当の「乗車名マスタ」を読むだけで、こちらには保存しない。
  * そこに登録がない社員・車番だけ、点呼記録の「車両・運転者マスタ」で補う。
@@ -11,7 +11,7 @@ if ( ! defined( 'ABSPATH' ) ) exit;
  */
 class TENREC_Roster {
 
-    /** 点呼の一覧に出さない社員（wp_emp_master.id の配列） */
+    /** 毎日の初期設定で、一覧に出さない社員（wp_emp_master.id の配列） */
     const OPTION_EXCLUDED = 'tenrec_roster_excluded';
 
     private static function table() {
@@ -92,7 +92,7 @@ class TENREC_Roster {
     }
 
     /**
-     * @return array [ people => [ id => [ cars, source, base, excluded ] ], cars => [ [ label, empId ], ... ],
+     * @return array [ people => [ id => [ cars, source, base, excluded ] ], cars => [ [ label, empId, ferry ], ... ],
      *                 ferry => 乗車名マスタが使えるか, unmatched => 車両が見つからない乗車名マスタの車番 ]
      */
     public static function get() {
@@ -156,36 +156,48 @@ class TENREC_Roster {
 
         return array(
             'people'    => (object) $people,
-            'cars'      => array_map( function ( $c ) {
-                return array( 'label' => $c['label'], 'empId' => $c['empId'] );
+            'cars'      => array_map( function ( $c ) use ( $ferry ) {
+                return array( 'label' => $c['label'], 'empId' => $c['empId'], 'ferry' => isset( $ferry[ $c['num'] ] ) );
             }, $cars ),
             'ferry'     => class_exists( 'FA_Boarding_Name' ),
             'unmatched' => $unmatched,
         );
     }
 
-    // ── 休み（日ごと） ───────────────────────────────────
+    // ── 表示する社員の選択 ───────────────────────────────
 
-    /** @return int[] その日に休みにした社員の id */
-    public static function days_off( $ymd ) {
+    /**
+     * その日の一覧に出さない社員の id。
+     * その日に選んだもの（wp_tenrec_dayoff）を優先し、選んでいない社員は毎日の初期設定に従う。
+     *
+     * @return int[]
+     */
+    public static function hidden( $ymd ) {
         global $wpdb;
-        $table = self::table();
-        return array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( "SELECT employee_id FROM {$table} WHERE ymd = %s ORDER BY employee_id", $ymd ) ) );
+        $table  = self::table();
+        $hidden = array_fill_keys( self::excluded(), true );
+        foreach ( (array) $wpdb->get_results( $wpdb->prepare( "SELECT employee_id, shown FROM {$table} WHERE ymd = %s", $ymd ), ARRAY_A ) as $r ) {
+            if ( (int) $r['shown'] ) {
+                unset( $hidden[ (int) $r['employee_id'] ] );
+            } else {
+                $hidden[ (int) $r['employee_id'] ] = true;
+            }
+        }
+        $ids = array_keys( $hidden );
+        sort( $ids );
+        return $ids;
     }
 
     /** @return bool */
-    public static function set_day_off( $ymd, $ids, $off ) {
+    public static function select( $ymd, $ids, $shown ) {
         global $wpdb;
         $table = self::table();
         foreach ( $ids as $id ) {
-            if ( $off ) {
-                $ok = $wpdb->query( $wpdb->prepare(
-                    "INSERT IGNORE INTO {$table} (ymd, employee_id, user_id, created_at) VALUES (%s, %d, %d, %s)",
-                    $ymd, $id, get_current_user_id(), current_time( 'mysql' )
-                ) );
-            } else {
-                $ok = $wpdb->delete( $table, array( 'ymd' => $ymd, 'employee_id' => $id ), array( '%s', '%d' ) );
-            }
+            $ok = $wpdb->query( $wpdb->prepare(
+                "INSERT INTO {$table} (ymd, employee_id, shown, user_id, created_at) VALUES (%s, %d, %d, %d, %s)
+                 ON DUPLICATE KEY UPDATE shown = VALUES(shown), user_id = VALUES(user_id), created_at = VALUES(created_at)",
+                $ymd, $id, $shown ? 1 : 0, get_current_user_id(), current_time( 'mysql' )
+            ) );
             if ( false === $ok ) {
                 return false;
             }
@@ -200,34 +212,35 @@ class TENREC_Roster {
         wp_send_json_success( self::get() );
     }
 
-    public static function ajax_set_day_off() {
-        TENREC_Ajax_Helper::verify( TENREC_Caps::cap( TENREC_Caps::EDIT ) );
-        $ymd = TENREC_Ajax_Helper::ymd_param();
+    /** POST の社員 id の配列。社員マスタにない id があればエラーを返して終了する */
+    private static function ids_param( $key ) {
         $ids = array();
-        foreach ( TENREC_Ajax_Helper::json_param( 'ids' ) as $id ) {
+        foreach ( TENREC_Ajax_Helper::json_param( $key ) as $id ) {
             if ( ! is_scalar( $id ) || ! TENREC_Employee::find( (int) $id ) ) {
                 wp_send_json_error( array( 'message' => '社員マスタに、選択した社員が見つかりません。' ) );
             }
             $ids[] = (int) $id;
         }
-        if ( ! self::set_day_off( $ymd, $ids, '1' === TENREC_Ajax_Helper::text_param( 'off' ) ) ) {
-            wp_send_json_error( array( 'message' => '休みを保存できませんでした。' ) );
-        }
-        wp_send_json_success( self::days_off( $ymd ) );
+        return $ids;
     }
 
-    /** 点呼の一覧に出すかどうか（全日共通） */
-    public static function ajax_set_excluded() {
+    /** その日に表示する社員を選ぶ。変わった人だけを受け取る（ほかの人の選択を戻さないため） */
+    public static function ajax_select() {
         TENREC_Ajax_Helper::verify( TENREC_Caps::cap( TENREC_Caps::EDIT ) );
-        $id = (int) TENREC_Ajax_Helper::text_param( 'id' );
-        if ( ! TENREC_Employee::find( $id ) ) {
-            wp_send_json_error( array( 'message' => '社員マスタに、選択した社員が見つかりません。' ) );
+        $ymd  = TENREC_Ajax_Helper::ymd_param();
+        $hide = self::ids_param( 'hide' );
+        $show = self::ids_param( 'show' );
+        if ( ! self::select( $ymd, $hide, false ) || ! self::select( $ymd, $show, true ) ) {
+            wp_send_json_error( array( 'message' => '表示する社員の選択を保存できませんでした。' ) );
         }
-        $ids = array_diff( self::excluded(), array( $id ) );
-        if ( '1' === TENREC_Ajax_Helper::text_param( 'excluded' ) ) {
-            $ids[] = $id;
-        }
-        update_option( self::OPTION_EXCLUDED, array_values( $ids ), false );
-        wp_send_json_success();
+        wp_send_json_success( self::hidden( $ymd ) );
+    }
+
+    /** 毎日の初期設定（最初から表示しない社員）を保存する */
+    public static function ajax_set_default() {
+        TENREC_Ajax_Helper::verify( TENREC_Caps::cap( TENREC_Caps::EDIT ) );
+        $ids = self::ids_param( 'hide' );
+        update_option( self::OPTION_EXCLUDED, $ids, false );
+        wp_send_json_success( self::excluded() );
     }
 }

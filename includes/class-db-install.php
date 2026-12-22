@@ -7,7 +7,7 @@ if ( ! defined( 'ABSPATH' ) ) exit;
 class TENREC_DB_Install {
 
     /** スキーマのバージョン（テーブル構造を変えたときだけ上げる） */
-    const DB_VERSION = '1.2.0';
+    const DB_VERSION = '1.3.0';
 
     public static function install() {
         global $wpdb;
@@ -74,11 +74,12 @@ class TENREC_DB_Install {
             KEY ymd (ymd)
         ) {$charset};";
 
-        // 休み（点呼の一覧から隠す人。日ごと）
+        // 表示する社員の選択（日ごと。shown = 0 は一覧に出さない）
         $dayoff     = $wpdb->prefix . TENREC_TABLE_DAYOFF;
         $sql_dayoff = "CREATE TABLE IF NOT EXISTS {$dayoff} (
             ymd CHAR(8) NOT NULL,
             employee_id BIGINT UNSIGNED NOT NULL,
+            shown TINYINT(1) NOT NULL DEFAULT 0,
             user_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
             created_at DATETIME NOT NULL,
             PRIMARY KEY (ymd, employee_id)
@@ -101,6 +102,14 @@ class TENREC_DB_Install {
         }
         if ( ! in_array( 'helper2', $cols, true ) ) {
             $wpdb->query( "ALTER TABLE {$daily} ADD COLUMN helper2 VARCHAR(100) DEFAULT '' AFTER helper" );
+        }
+
+        // v2.3.0 で作った表には shown がない（すべて「出さない」の記録）
+        if ( ! in_array( 'shown', (array) $wpdb->get_col( "SHOW COLUMNS FROM {$dayoff}", 0 ), true ) ) {
+            $wpdb->query( "ALTER TABLE {$dayoff} ADD COLUMN shown TINYINT(1) NOT NULL DEFAULT 0 AFTER employee_id" );
+            if ( ! in_array( 'shown', (array) $wpdb->get_col( "SHOW COLUMNS FROM {$dayoff}", 0 ), true ) ) {
+                return;
+            }
         }
 
         // テーブルが足りない状態で完了扱いにしない（次に管理画面を開いたときに再実行される）

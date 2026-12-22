@@ -400,7 +400,7 @@ class TENREC_Daily {
     }
 
     /**
-     * 前日の車番・運転者などを追加する。入力済みの行は消さず、その日にすでに行がある人・休みの人は追加しない。
+     * 前日の車番・運転者などを追加する。入力済みの行は消さず、その日にすでに行がある人・表示しない人は追加しない。
      * 点呼そのもの（方法・確認・時間・実施日・測定結果・執行者）と指示事項は引き継がない。
      */
     public static function copy_prev( $ymd, $base ) {
@@ -416,12 +416,12 @@ class TENREC_Daily {
             return self::error( 'no_prev', '前日のデータがありません。' );
         }
 
-        $off = array_map( function ( $id ) {
+        $hidden = array_map( function ( $id ) {
             $e = TENREC_Employee::find( $id );
             return $e ? TENREC_Employee::normalize_name( $e['name'] ) : '';
-        }, TENREC_Roster::days_off( $ymd ) );
+        }, TENREC_Roster::hidden( $ymd ) );
 
-        return self::mutate( $ymd, '', function ( $day ) use ( $prev, $rows, $off ) {
+        return self::mutate( $ymd, '', function ( $day ) use ( $prev, $rows, $hidden ) {
             // 運転者がいる行は人で、いない行は車番と拠点で比べる
             $key = function ( $e ) {
                 $name = TENREC_Employee::normalize_name( $e['driver'] ?? '' );
@@ -430,7 +430,7 @@ class TENREC_Daily {
             $exists = array_map( $key, $day['entries'] );
             $added  = array();
             foreach ( $rows as $e ) {
-                if ( in_array( $key( $e ), $exists, true ) || in_array( $key( $e ), $off, true ) ) {
+                if ( in_array( $key( $e ), $exists, true ) || in_array( $key( $e ), $hidden, true ) ) {
                     continue;
                 }
                 $new = array( 'rid' => 'r' . str_replace( '-', '', wp_generate_uuid4() ) ) + self::empty_entry();
@@ -531,7 +531,7 @@ class TENREC_Daily {
         TENREC_Ajax_Helper::verify( TENREC_Caps::cap( TENREC_Caps::VIEW ) );
         $ymd = TENREC_Ajax_Helper::ymd_param();
         $day = self::get_one( $ymd );
-        wp_send_json_success( ( $day ? $day : self::empty_day() ) + array( 'off' => TENREC_Roster::days_off( $ymd ) ) );
+        wp_send_json_success( ( $day ? $day : self::empty_day() ) + array( 'hidden' => TENREC_Roster::hidden( $ymd ) ) );
     }
 
     /**
