@@ -12,7 +12,7 @@
             <div class="form-group"><label for="list-to">終了月</label><input type="month" id="list-to"></div>
             <div class="form-group form-group-actions">
                 <button type="button" class="btn btn-primary" id="btn-build-list">🔄 集計実行</button>
-                <?php if ( current_user_can( TENREC_CAP_EDIT ) ) : ?>
+                <?php if ( TENREC_Caps::can( TENREC_Caps::EDIT ) ) : ?>
                     <button type="button" class="btn btn-secondary" id="btn-export-list">💾 CSV出力</button>
                 <?php endif; ?>
             </div>

@@ -9,10 +9,10 @@ class TENREC_Admin_Menu {
     /** 画面 slug => [ 必要な権限, ビュー, JS の画面キー ] */
     public static function pages() {
         return array(
-            'tenrec'         => array( TENREC_CAP_VIEW, 'daily.php',   'daily' ),
-            'tenrec-list'    => array( TENREC_CAP_VIEW, 'list.php',    'list' ),
-            'tenrec-inspect' => array( TENREC_CAP_VIEW, 'inspect.php', 'inspect' ),
-            'tenrec-master'  => array( TENREC_CAP_EDIT, 'master.php',  'master' ),
+            'tenrec'         => array( TENREC_Caps::cap( TENREC_Caps::VIEW ), 'daily.php',   'daily' ),
+            'tenrec-list'    => array( TENREC_Caps::cap( TENREC_Caps::VIEW ), 'list.php',    'list' ),
+            'tenrec-inspect' => array( TENREC_Caps::cap( TENREC_Caps::VIEW ), 'inspect.php', 'inspect' ),
+            'tenrec-master'  => array( TENREC_Caps::cap( TENREC_Caps::EDIT ), 'master.php',  'master' ),
         );
     }
 
@@ -46,17 +46,17 @@ class TENREC_Admin_Menu {
     public static function register_menus() {
         add_menu_page(
             '点呼記録システム',
-            '🚛 点呼記録',
-            TENREC_CAP_VIEW,
+            '点呼記録',
+            TENREC_Caps::cap( TENREC_Caps::VIEW ),
             'tenrec',
             array( __CLASS__, 'render_page' ),
             'dashicons-microphone',
             30
         );
-        add_submenu_page( 'tenrec', '日毎点呼記録', '日毎点呼記録', TENREC_CAP_VIEW, 'tenrec',         array( __CLASS__, 'render_page' ) );
-        add_submenu_page( 'tenrec', 'リスト集計',   'リスト集計',   TENREC_CAP_VIEW, 'tenrec-list',    array( __CLASS__, 'render_page' ) );
-        add_submenu_page( 'tenrec', '日常点検表',   '日常点検表',   TENREC_CAP_VIEW, 'tenrec-inspect', array( __CLASS__, 'render_page' ) );
-        add_submenu_page( 'tenrec', 'マスタ管理',   'マスタ管理',   TENREC_CAP_EDIT, 'tenrec-master',  array( __CLASS__, 'render_page' ) );
+        add_submenu_page( 'tenrec', '日毎点呼記録', '日毎点呼記録', TENREC_Caps::cap( TENREC_Caps::VIEW ), 'tenrec',         array( __CLASS__, 'render_page' ) );
+        add_submenu_page( 'tenrec', 'リスト集計',   'リスト集計',   TENREC_Caps::cap( TENREC_Caps::VIEW ), 'tenrec-list',    array( __CLASS__, 'render_page' ) );
+        add_submenu_page( 'tenrec', '日常点検表',   '日常点検表',   TENREC_Caps::cap( TENREC_Caps::VIEW ), 'tenrec-inspect', array( __CLASS__, 'render_page' ) );
+        add_submenu_page( 'tenrec', 'マスタ管理',   'マスタ管理',   TENREC_Caps::cap( TENREC_Caps::EDIT ), 'tenrec-master',  array( __CLASS__, 'render_page' ) );
     }
 
     /** 表示中の点呼記録の画面 slug（点呼記録の画面でなければ空文字） */
@@ -89,7 +89,7 @@ class TENREC_Admin_Menu {
             'ajaxUrl' => admin_url( 'admin-ajax.php' ),
             'nonce'   => wp_create_nonce( TENREC_Ajax_Helper::NONCE_ACTION ),
             'page'    => $def[2],
-            'canEdit' => current_user_can( TENREC_CAP_EDIT ),
+            'canEdit' => TENREC_Caps::can( TENREC_Caps::EDIT ),
         ) );
     }
 

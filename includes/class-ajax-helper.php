@@ -11,7 +11,7 @@ class TENREC_Ajax_Helper {
     /**
      * nonce と権限を検証する。失敗時は JSON エラーを返して終了する。
      *
-     * @param string $capability TENREC_CAP_VIEW / TENREC_CAP_EDIT など
+     * @param string $capability TENREC_Caps::cap( TENREC_Caps::VIEW ) など
      */
     public static function verify( $capability ) {
         check_ajax_referer( self::NONCE_ACTION, 'nonce' );
