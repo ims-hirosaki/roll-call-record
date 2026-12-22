@@ -376,7 +376,7 @@ class TENREC_Daily {
         if ( '' === $reason ) {
             return self::error( 'reason_required', 'クリアします。理由を入力してください。' );
         }
-        return self::mutate( $ymd, $reason, function ( $day ) use ( $base ) {
+        return self::mutate( $ymd, $reason, function ( $day ) use ( $ymd, $base ) {
             $removed = array();
             $kept    = array();
             foreach ( $day['entries'] as $e ) {
@@ -385,6 +385,11 @@ class TENREC_Daily {
                 } else {
                     $kept[] = $e;
                 }
+            }
+            // 担当外の人の記録を、見えないまま消さないようにする
+            $unseen = count( TENREC_Roster::hidden_rows( $ymd, $removed ) );
+            if ( $unseen ) {
+                return self::error( 'hidden_rows', "画面に表示していない人の記録が {$unseen} 行あります。拠点を選ぶか、「表示する社員を選ぶ」で表示してから操作してください。" );
             }
             $before = array( 'entries' => $removed );
             if ( '' === $base ) {
@@ -566,7 +571,13 @@ class TENREC_Daily {
         if ( ! $changes ) {
             wp_send_json_error( array( 'message' => '変更内容がありません。' ) );
         }
-        self::respond( self::save_row( $ymd, $rid, $changes, '1' === TENREC_Ajax_Helper::text_param( 'isNew' ), self::reason_param() ) );
+        $result = self::save_row( $ymd, $rid, $changes, '1' === TENREC_Ajax_Helper::text_param( 'isNew' ), self::reason_param() );
+        $emp_id = (int) ( $changes['empId']['to'] ?? 0 );
+        if ( $emp_id && ! is_wp_error( $result ) && in_array( $emp_id, TENREC_Roster::hidden( $ymd ), true ) ) {
+            // 表示していない人を運転者に選んだときは、その行が画面から消えないようにする
+            TENREC_Roster::select( $ymd, array( $emp_id ), true );
+        }
+        self::respond( $result );
     }
 
     public static function ajax_save_staff() {

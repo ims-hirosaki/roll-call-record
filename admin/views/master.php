@@ -87,9 +87,7 @@
                 <button type="button" class="btn btn-primary" id="veh-save-btn">＋ 追加</button>
             </div>
         </div>
-        <?php if ( class_exists( 'FA_Boarding_Name' ) ) : ?>
-            <div class="alert alert-info">点呼画面に最初から入る車番と氏名は、フェリー手当の<a href="<?php echo esc_url( admin_url( 'admin.php?page=ferry-allowance-master&tab=boarding-names' ) ); ?>">「乗車名マスタ」</a>を優先します。そこに登録がない車両だけ、この表の「乗務員」を使います。</div>
-        <?php endif; ?>
+        <div class="alert alert-info">点呼画面に最初から入る車番と氏名は、この表の「乗務員」から取ります。乗務員が空欄の車両は、氏名が入りません。</div>
         <p id="vehicle-note" class="vehicle-note" role="status"></p>
         <div id="vehicle-table"></div>
     </div>

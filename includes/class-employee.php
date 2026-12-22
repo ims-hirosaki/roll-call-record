@@ -12,7 +12,7 @@ class TENREC_Employee {
     /**
      * 全社員（退職者を含む）。テーブルがなければ空配列。
      *
-     * @return array [ [ id, code, crew, name, active, aff, affSort ], ... ]（aff = 所属名）
+     * @return array [ [ id, code, crew, name, active, affId, aff, affSort ], ... ]（aff = 所属名）
      */
     public static function all() {
         global $wpdb;
@@ -34,6 +34,7 @@ class TENREC_Employee {
                 'crew'    => (string) $r['crew_code'],
                 'name'    => trim( (string) $r['name'] ),
                 'active'  => (int) $r['is_active'] === 1,
+                'affId'   => (int) ( $r['affiliation_id'] ?? 0 ),
                 'aff'     => $aff[0],
                 'affSort' => $aff[1],
             );

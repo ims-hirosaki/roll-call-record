@@ -7,7 +7,7 @@ if ( ! defined( 'ABSPATH' ) ) exit;
 class TENREC_DB_Install {
 
     /** スキーマのバージョン（テーブル構造を変えたときだけ上げる） */
-    const DB_VERSION = '1.3.0';
+    const DB_VERSION = '1.4.0';
 
     public static function install() {
         global $wpdb;
@@ -74,15 +74,15 @@ class TENREC_DB_Install {
             KEY ymd (ymd)
         ) {$charset};";
 
-        // 表示する社員の選択（日ごと。shown = 0 は一覧に出さない）
+        // 表示する社員の選択（ユーザー・日ごと。shown = 0 は一覧に出さない）
         $dayoff     = $wpdb->prefix . TENREC_TABLE_DAYOFF;
         $sql_dayoff = "CREATE TABLE IF NOT EXISTS {$dayoff} (
             ymd CHAR(8) NOT NULL,
+            user_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
             employee_id BIGINT UNSIGNED NOT NULL,
             shown TINYINT(1) NOT NULL DEFAULT 0,
-            user_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
             created_at DATETIME NOT NULL,
-            PRIMARY KEY (ymd, employee_id)
+            PRIMARY KEY (ymd, user_id, employee_id)
         ) {$charset};";
 
         require_once ABSPATH . 'wp-admin/includes/upgrade.php';
@@ -108,6 +108,17 @@ class TENREC_DB_Install {
         if ( ! in_array( 'shown', (array) $wpdb->get_col( "SHOW COLUMNS FROM {$dayoff}", 0 ), true ) ) {
             $wpdb->query( "ALTER TABLE {$dayoff} ADD COLUMN shown TINYINT(1) NOT NULL DEFAULT 0 AFTER employee_id" );
             if ( ! in_array( 'shown', (array) $wpdb->get_col( "SHOW COLUMNS FROM {$dayoff}", 0 ), true ) ) {
+                return;
+            }
+        }
+
+        // v2.4.0 までは全員で1つの選択だった。選んだ本人の選択として引き継ぐ
+        $has_user_key = function () use ( $wpdb, $dayoff ) {
+            return in_array( 'user_id', (array) $wpdb->get_col( "SHOW KEYS FROM {$dayoff} WHERE Key_name = 'PRIMARY'", 4 ), true );
+        };
+        if ( ! $has_user_key() ) {
+            $wpdb->query( "ALTER TABLE {$dayoff} DROP PRIMARY KEY, ADD PRIMARY KEY (ymd, user_id, employee_id)" );
+            if ( ! $has_user_key() ) {
                 return;
             }
         }

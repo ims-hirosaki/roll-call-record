@@ -205,7 +205,7 @@
   let currentBase = '';        // 表示中の拠点（空 = 全拠点）
   let currentAff = '';         // 表示中の所属（空 = 全所属）
   let currentView = 'all';     // all = 選んだ社員と入力済みの行 / done = 入力済みだけ
-  let roster = { people: {}, cars: [], ferry: false, unmatched: [] }; // 社員ごとのいつもの車番など
+  let roster = { people: {}, cars: [] }; // 社員ごとのいつもの車番など
 
   /** 項目の今の値（以前のデータで項目がなければ空文字） */
   function val(entry, field) {
@@ -502,12 +502,15 @@
     </thead>`;
   }
 
-  /** 表示中の拠点の行か。拠点が未設定の行は、どの拠点でも表示する（見落とさないため） */
-  function isVisible(e) {
+  /** 絞り込み（拠点・所属）に合う行か。拠点が未設定の行と、社員が特定できない行は、見落とさないよう常に出す */
+  function inScope(e) {
     if (currentBase && e.base && e.base !== currentBase) return false;
-    if (!currentAff) return true;
-    const emp = entryEmployee(e); // 社員が特定できない行は、見落とさないよう常に出す
+    const emp = currentAff && entryEmployee(e);
     return !emp || emp.aff === currentAff;
+  }
+  function isVisible(e) {
+    const emp = entryEmployee(e);
+    return inScope(e) && !(emp && isHidden(currentDate, emp.id));
   }
 
   // ── 社員一覧（入力するまで保存しない行） ──
@@ -565,7 +568,7 @@
   }
 
   // ── 表示する社員の選択 ──
-  /** 所属ごとにチェックを並べて選ぶ。外した人は、その日の一覧に出ない（ほかの人の画面にも反映される） */
+  /** 所属ごとにチェックを並べて選ぶ。外した人は、自分の画面の一覧に出ない（ほかの人の画面は変わらない） */
   function openSelector() {
     const ymd = currentDate;
     const day = getOrCreateDay(ymd);
@@ -582,7 +585,7 @@
     bg.className = 'modal-bg open';
     bg.innerHTML = `<div class="modal modal-wide" role="dialog" aria-modal="true" aria-label="表示する社員を選ぶ">
       <h3>👥 表示する社員を選ぶ　${formatDateJa(ymd)}</h3>
-      <p class="modal-msg">チェックを外した人は、この日の一覧に出ません。入力済みの人は、チェックに関係なく表示されます。</p>
+      <p class="modal-msg">チェックを外した人は、この日の一覧に出ません（入力済みの記録は消えません）。変わるのは自分の画面だけです。</p>
       <div class="pick-tools">
         <input type="search" id="pick-search" placeholder="氏名・社員コードで探す" aria-label="氏名・社員コードで探す">
         <button type="button" class="btn btn-secondary btn-sm" data-all="1">全員を選択</button>
@@ -592,25 +595,24 @@
       <div class="pick-list">${[...groups].map(([aff, list]) => `<fieldset class="pick-group">
         <legend><label><input type="checkbox" data-group> ${esc(aff)}（${list.length}人）</label></legend>
         ${list.map(x => `<label class="pick-item" data-key="${esc(normName(x.name) + ' ' + x.code)}">
-          <input type="checkbox" data-id="${x.id}" ${entered.has(x.id) ? 'checked disabled' : isHidden(ymd, x.id) ? '' : 'checked'}> ${esc(x.code)} ${esc(x.name)}${entered.has(x.id) ? '<small>入力済み</small>' : ''}</label>`).join('')}
+          <input type="checkbox" data-id="${x.id}" ${isHidden(ymd, x.id) ? '' : 'checked'}> ${esc(x.code)} ${esc(x.name)}${entered.has(x.id) ? '<small>入力済み</small>' : ''}</label>`).join('')}
       </fieldset>`).join('')}</div>
-      <label class="pick-default"><input type="checkbox" id="pick-default"> この選択を、毎日の初期設定にする（ほかの日も、最初からこの人たちだけを表示。入力済みの人の初期設定は変わりません）</label>
+      <label class="pick-default"><input type="checkbox" id="pick-default"> この選択を、自分の毎日の初期設定にする（ほかの日も、最初からこの人たちだけを表示）</label>
       <p id="pick-error" class="alert alert-warn" role="alert" hidden></p>
       <div class="modal-actions"><button type="button" class="btn btn-secondary" data-close>キャンセル</button><button type="button" class="btn btn-primary" data-apply>この内容で表示</button></div></div>`;
 
     const boxes = [...bg.querySelectorAll('[data-id]')];
     const update = () => {
       bg.querySelectorAll('.pick-group').forEach(g => {
-        const list = [...g.querySelectorAll('[data-id]')].filter(b => !b.disabled);
+        const list = [...g.querySelectorAll('[data-id]')];
         const n = list.filter(b => b.checked).length;
         const head = g.querySelector('[data-group]');
-        head.disabled = !list.length;
-        head.checked = !list.length || n === list.length;
+        head.checked = n === list.length;
         head.indeterminate = n > 0 && n < list.length;
       });
       bg.querySelector('#pick-count').textContent = `${boxes.filter(b => b.checked).length}／${boxes.length}人を表示`;
     };
-    const setAll = (list, on) => list.forEach(b => { if (!b.disabled && b.closest('.pick-item').style.display !== 'none') b.checked = on; });
+    const setAll = (list, on) => list.forEach(b => { if (b.closest('.pick-item').style.display !== 'none') b.checked = on; });
     bg.addEventListener('change', ev => {
       if (ev.target.dataset.group !== undefined) setAll([...ev.target.closest('.pick-group').querySelectorAll('[data-id]')], ev.target.checked);
       update();
@@ -627,23 +629,18 @@
       if (ev.target.dataset.close !== undefined) { bg.remove(); return; }
       if (ev.target.dataset.all !== undefined) { setAll(boxes, ev.target.dataset.all === '1'); update(); return; }
       if (ev.target.dataset.apply === undefined) return;
-      const free = boxes.filter(b => !b.disabled);
-      // 変えた人だけを送る。その間に、ほかの人が変えた分を戻さないため
-      const changed = free.filter(b => b.checked !== b.defaultChecked);
+      // 変えた人だけを送る。ほかの人は、初期設定に従わせるため
+      const changed = boxes.filter(b => b.checked !== b.defaultChecked);
       const ids = list => list.map(b => Number(b.dataset.id));
       const err = bg.querySelector('#pick-error');
       ev.target.disabled = true;
       err.hidden = true;
       try {
         if (bg.querySelector('#pick-default').checked) {
-          // 入力済みの人はチェックを変えられないので、今までの初期設定を保つ
-          const keep = boxes.filter(b => b.disabled && roster.people[b.dataset.id].excluded);
-          const hide = ids([...free.filter(b => !b.checked), ...keep]);
-          await ajax('tenrec_roster_set_default', { hide });
-          people.forEach(x => { roster.people[x.id].excluded = hide.includes(x.id); });
+          await ajax('tenrec_roster_set_default', { hide: ids(boxes.filter(b => !b.checked)) });
           Object.entries(dailyData).forEach(([d, v]) => { if (d !== ymd) v.hidden = undefined; }); // ほかの日は開いたときに読み直す
           // 初期設定が変わっても、この日が選んだとおりになるよう全員分を記録する
-          day.hidden = await ajax('tenrec_roster_select', { ymd, hide: ids(free.filter(b => !b.checked)), show: ids(free.filter(b => b.checked)) });
+          day.hidden = await ajax('tenrec_roster_select', { ymd, hide: ids(boxes.filter(b => !b.checked)), show: ids(boxes.filter(b => b.checked)) });
         } else if (changed.length) {
           day.hidden = await ajax('tenrec_roster_select', { ymd, hide: ids(changed.filter(b => !b.checked)), show: ids(changed.filter(b => b.checked)) });
         }
@@ -763,7 +760,8 @@
     const done = shown.filter(e => !e._roster && !isBlank(e)).length;
     const present = new Set(day.entries.map(entryEmployee).filter(Boolean).map(x => x.id));
     const hidden = employees.filter(x => x.active && !present.has(x.id) && isHidden(currentDate, x.id) && (!currentAff || x.aff === currentAff)).length;
-    document.getElementById('row-count').textContent = `入力済み ${done}行${currentView === 'done' ? '' : `　未入力 ${draft}人`}　表示していない ${hidden}人`;
+    const unseen = day.entries.filter(e => !e._roster && !isBlank(e) && inScope(e) && !isVisible(e)).length;
+    document.getElementById('row-count').textContent = `入力済み ${done}行${currentView === 'done' ? '' : `　未入力 ${draft}人`}　表示していない ${hidden}人${unseen ? `（ほかに入力済み ${unseen}行）` : ''}`;
   }
 
   /**
@@ -1031,6 +1029,9 @@
       if (from !== to) changes[f] = { from, to };
       entry[f] = to;
     });
+    // 表示していない人を運転者に選んだら、表示する（サーバー側でも選択に加える）
+    const day = getOrCreateDay(ymd);
+    if (changes.empId && day.hidden) day.hidden = day.hidden.filter(id => id !== Number(changes.empId.to));
     if (Object.keys(changes).length) enqueue({ kind: 'row', ymd, rid, changes });
     syncRows();
   }
@@ -1852,10 +1853,11 @@ window.onload = function() {
     const usedName = v => {
       const c = carOf.get(carLabel(v));
       const emp = c && empById.get(String(c.empId));
-      return emp ? esc(emp.name) + (c.ferry ? '<br><small>フェリー手当の乗車名マスタ</small>' : '') : '—';
+      return emp ? esc(emp.name) : '—';
     };
-    $('vehicle-note').textContent = roster.unmatched.length
-      ? `乗車名マスタの車番 ${roster.unmatched.join('、')} は、該当する車両が見つからないか、同じ番号の車両が2台以上あるため、点呼では使っていません。` : '';
+    const missing = roster.cars.length ? vehicleMaster.filter(v => v.driver && usedName(v) === '—') : [];
+    $('vehicle-note').textContent = missing.length
+      ? `次の車両は、乗務員が在籍中の社員1人に決まらないため、点呼画面に氏名が入りません。社員マスタの氏名に合わせてください：${missing.map(v => `${carLabel(v)}（${v.driver}）`).join('、')}` : '';
     vehicleMaster.forEach(v => {
       html += `<tr>
         <td class="td-mono">${esc(v.seq || '—')}</td>
