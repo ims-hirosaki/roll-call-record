@@ -162,19 +162,22 @@
   }
   /** 車番の選択肢。その人のいつもの車番を先頭に出す */
   function carOptions(selected, usual) {
-    const all = roster.cars.length ? roster.cars.map(c => c.label) : vehicleMaster.map(carLabel).filter(Boolean);
-    if (!usual.length) return optionsHTML(all, selected);
+    if (!roster.cars.length) return optionsHTML(vehicleMaster.map(carLabel).filter(Boolean), selected);
+    const other = new Set(roster.cars.filter(c => currentBase && c.base && c.base !== currentBase).map(c => c.label));
+    const all = roster.cars.map(c => c.label);
     const opt = v => `<option value="${esc(v)}" ${v === selected ? 'selected' : ''}>${esc(v)}</option>`;
     const rest = all.filter(v => !usual.includes(v));
     if (selected && !usual.includes(selected) && !rest.includes(selected)) rest.push(selected);
     return `<option value="">${usual.length > 1 && !selected ? `— 選択（候補${usual.length}台）—` : '— 選択 —'}</option>
-      <optgroup label="いつもの車番">${usual.map(opt).join('')}</optgroup><optgroup label="そのほか">${rest.map(opt).join('')}</optgroup>`;
+      ${usual.length ? `<optgroup label="いつもの車番">${usual.map(opt).join('')}</optgroup>` : ''}
+      <optgroup label="${esc(currentBase || 'そのほか')}">${rest.filter(v => !other.has(v)).map(opt).join('')}</optgroup>
+      ${other.size ? `<optgroup label="ほかの拠点">${rest.filter(v => other.has(v)).map(opt).join('')}</optgroup>` : ''}`;
   }
   function driverOptions(selected) {
     return optionsHTML([...new Set(vehicleMaster.map(v => v.driver).filter(Boolean))], selected);
   }
   function execOptions(selected) {
-    return optionsHTML(execMaster.map(e => e.name).filter(Boolean), selected);
+    return optionsHTML([...new Set(execMaster.map(e => e.name).filter(Boolean))], selected);
   }
 
   // ============================================================
@@ -202,10 +205,10 @@
   const STAFF_LABELS = { supervisor: '統括管理者', manager: '運行管理者', manager2: '運行管理者②', helper: '補助者', helper2: '補助者②' };
 
   let currentDate = dateToYMD(new Date());
-  let currentBase = '';        // 表示中の拠点（空 = 全拠点）
+  const currentBase = D.base || ''; // 開いている拠点（空 = 全拠点。見る・印刷だけ）
   let currentAff = '';         // 表示中の所属（空 = 全所属）
   let currentView = 'all';     // all = 選んだ社員と入力済みの行 / done = 入力済みだけ
-  let roster = { people: {}, cars: [] }; // 社員ごとのいつもの車番など
+  let roster = { people: {}, cars: [], affs: [] }; // 社員ごとのいつもの車番など
 
   /** 項目の今の値（以前のデータで項目がなければ空文字） */
   function val(entry, field) {
@@ -235,9 +238,14 @@
 
   function getOrCreateDay(ymd) {
     if (!dailyData[ymd]) {
-      dailyData[ymd] = { supervisor: '', manager: '', manager2: '', helper: '', helper2: '', entries: [] };
+      dailyData[ymd] = { supervisor: '', manager: '', manager2: '', helper: '', helper2: '', staff: {}, entries: [] };
     }
     return dailyData[ymd];
+  }
+  /** その拠点の点呼執行者。拠点ごとの記録がない日（v2.5.0 以前）は、全拠点共通だった記録を使う */
+  function staffOf(day, base) {
+    const src = (day && day.staff && day.staff[base]) || day || {};
+    return Object.fromEntries(Object.keys(STAFF_LABELS).map(f => [f, src[f] || '']));
   }
   function findEntry(ymd, rid) {
     return getOrCreateDay(ymd).entries.find(e => e.rid === rid);
@@ -339,7 +347,7 @@
   function sendItem(item) {
     if (item.kind === 'staff') {
       const c = item.changes[item.field];
-      return ajax('tenrec_daily_save_staff', { ymd: item.ymd, field: item.field, from: c.from, to: c.to });
+      return ajax('tenrec_daily_save_staff', { ymd: item.ymd, base: currentBase, field: item.field, from: c.from, to: c.to });
     }
     const e = findEntry(item.ymd, item.rid);
     return ajax('tenrec_daily_save_row', {
@@ -428,10 +436,11 @@
     while (at > 0 && merged[at - 1]._local && !pendingRids.has(merged[at - 1].rid)) at--;
     merged.splice(at, 0, ...added);
 
-    const day = { entries: merged, updatedAt: server.updatedAt, hidden: server.hidden || local.hidden };
+    const day = { entries: merged, staff: Object.assign({}, server.staff), updatedAt: server.updatedAt, hidden: server.hidden || local.hidden };
     Object.keys(STAFF_LABELS).forEach(f => { day[f] = server[f] || ''; });
     pending.forEach(q => {
-      const target = q.kind === 'staff' ? day : merged.find(e => e.rid === q.rid);
+      if (q.kind === 'staff') day.staff[currentBase] = staffOf(day, currentBase);
+      const target = q.kind === 'staff' ? day.staff[currentBase] : merged.find(e => e.rid === q.rid);
       if (target) Object.entries(q.changes).forEach(([f, c]) => { target[f] = c.to; });
     });
     dailyData[ymd] = day;
@@ -502,15 +511,23 @@
     </thead>`;
   }
 
-  /** 絞り込み（拠点・所属）に合う行か。拠点が未設定の行と、社員が特定できない行は、見落とさないよう常に出す */
-  function inScope(e) {
-    if (currentBase && e.base && e.base !== currentBase) return false;
-    const emp = currentAff && entryEmployee(e);
-    return !emp || emp.aff === currentAff;
+  /** 開いている拠点の行か。拠点が未設定の行は社員の所属で決め、それも分からなければ見落とさないよう出す */
+  function inBase(e) {
+    if (!currentBase) return true;
+    const emp = e.base ? null : entryEmployee(e);
+    const base = e.base || (emp && employeeBase(emp)) || '';
+    return !base || base === currentBase;
   }
   function isVisible(e) {
-    const emp = entryEmployee(e);
-    return inScope(e) && !(emp && isHidden(currentDate, emp.id));
+    const emp = currentAff && entryEmployee(e);
+    return inBase(e) && (!emp || emp.aff === currentAff);
+  }
+  function employeeBase(emp) {
+    return (roster.people[emp.id] || {}).base || '';
+  }
+  /** 一覧に並べる社員 */
+  function baseEmployees() {
+    return currentBase ? employees.filter(x => x.active && roster.people[x.id] && employeeBase(x) === currentBase) : [];
   }
 
   // ── 社員一覧（入力するまで保存しない行） ──
@@ -537,9 +554,9 @@
       if (e.car) usedCars.add(e.car);
       used.add(e.rid);
     });
-    employees.forEach(emp => {
+    baseEmployees().forEach(emp => {
       const info = roster.people[emp.id];
-      if (!emp.active || !info || present.has(emp.id) || isHidden(ymd, emp.id)) return;
+      if (present.has(emp.id) || isHidden(ymd, emp.id)) return;
       // いつもの車番が1台に決まり、その日ほかの人が使っていないときだけ入れておく
       const car = info.cars.length === 1 && !usedCars.has(info.cars[0]) ? info.cars[0] : '';
       day.entries.push(Object.assign(emptyEntry(), {
@@ -568,13 +585,13 @@
   }
 
   // ── 表示する社員の選択 ──
-  /** 所属ごとにチェックを並べて選ぶ。外した人は、自分の画面の一覧に出ない（ほかの人の画面は変わらない） */
+  /** 所属ごとにチェックを並べて選ぶ。外した人は、その日の一覧に出ない（同じ拠点を開いている全員に反映される） */
   function openSelector() {
     const ymd = currentDate;
     const day = getOrCreateDay(ymd);
     if (day.hidden === undefined) { notice('表示する社員をまだ読み込めていません。「最新を表示」を押してください。'); return; }
     const entered = new Set(day.entries.filter(e => !e._roster).map(entryEmployee).filter(Boolean).map(x => x.id));
-    const people = employees.filter(x => x.active && roster.people[x.id]);
+    const people = baseEmployees();
     const groups = new Map();
     sortRows(people, x => naturalOrder({ empId: String(x.id) })).forEach(x => {
       const k = x.aff || '未所属';
@@ -584,8 +601,8 @@
     const bg = document.createElement('div');
     bg.className = 'modal-bg open';
     bg.innerHTML = `<div class="modal modal-wide" role="dialog" aria-modal="true" aria-label="表示する社員を選ぶ">
-      <h3>👥 表示する社員を選ぶ　${formatDateJa(ymd)}</h3>
-      <p class="modal-msg">チェックを外した人は、この日の一覧に出ません（入力済みの記録は消えません）。変わるのは自分の画面だけです。</p>
+      <h3>👥 表示する社員を選ぶ　${esc(currentBase)}　${formatDateJa(ymd)}</h3>
+      <p class="modal-msg">チェックを外した人は、この日の一覧に出ません（この拠点を開いている全員に反映）。入力済みの人は必ず表示されます。</p>
       <div class="pick-tools">
         <input type="search" id="pick-search" placeholder="氏名・社員コードで探す" aria-label="氏名・社員コードで探す">
         <button type="button" class="btn btn-secondary btn-sm" data-all="1">全員を選択</button>
@@ -595,24 +612,25 @@
       <div class="pick-list">${[...groups].map(([aff, list]) => `<fieldset class="pick-group">
         <legend><label><input type="checkbox" data-group> ${esc(aff)}（${list.length}人）</label></legend>
         ${list.map(x => `<label class="pick-item" data-key="${esc(normName(x.name) + ' ' + x.code)}">
-          <input type="checkbox" data-id="${x.id}" ${isHidden(ymd, x.id) ? '' : 'checked'}> ${esc(x.code)} ${esc(x.name)}${entered.has(x.id) ? '<small>入力済み</small>' : ''}</label>`).join('')}
+          <input type="checkbox" data-id="${x.id}" ${entered.has(x.id) ? 'checked disabled' : isHidden(ymd, x.id) ? '' : 'checked'}> ${esc(x.code)} ${esc(x.name)}${entered.has(x.id) ? '<small>入力済み</small>' : ''}</label>`).join('')}
       </fieldset>`).join('')}</div>
-      <label class="pick-default"><input type="checkbox" id="pick-default"> この選択を、自分の毎日の初期設定にする（ほかの日も、最初からこの人たちだけを表示）</label>
+      <label class="pick-default"><input type="checkbox" id="pick-default"> この選択を、この拠点の毎日の初期設定にする（ほかの日も、最初からこの人たちだけを表示。入力済みの人の初期設定は変わりません）</label>
       <p id="pick-error" class="alert alert-warn" role="alert" hidden></p>
       <div class="modal-actions"><button type="button" class="btn btn-secondary" data-close>キャンセル</button><button type="button" class="btn btn-primary" data-apply>この内容で表示</button></div></div>`;
 
     const boxes = [...bg.querySelectorAll('[data-id]')];
     const update = () => {
       bg.querySelectorAll('.pick-group').forEach(g => {
-        const list = [...g.querySelectorAll('[data-id]')];
+        const list = [...g.querySelectorAll('[data-id]')].filter(b => !b.disabled);
         const n = list.filter(b => b.checked).length;
         const head = g.querySelector('[data-group]');
+        head.disabled = !list.length;
         head.checked = n === list.length;
         head.indeterminate = n > 0 && n < list.length;
       });
       bg.querySelector('#pick-count').textContent = `${boxes.filter(b => b.checked).length}／${boxes.length}人を表示`;
     };
-    const setAll = (list, on) => list.forEach(b => { if (b.closest('.pick-item').style.display !== 'none') b.checked = on; });
+    const setAll = (list, on) => list.forEach(b => { if (!b.disabled && b.closest('.pick-item').style.display !== 'none') b.checked = on; });
     bg.addEventListener('change', ev => {
       if (ev.target.dataset.group !== undefined) setAll([...ev.target.closest('.pick-group').querySelectorAll('[data-id]')], ev.target.checked);
       update();
@@ -629,18 +647,19 @@
       if (ev.target.dataset.close !== undefined) { bg.remove(); return; }
       if (ev.target.dataset.all !== undefined) { setAll(boxes, ev.target.dataset.all === '1'); update(); return; }
       if (ev.target.dataset.apply === undefined) return;
-      // 変えた人だけを送る。ほかの人は、初期設定に従わせるため
-      const changed = boxes.filter(b => b.checked !== b.defaultChecked);
+      const free = boxes.filter(b => !b.disabled);
+      // 変えた人だけを送る。その間に、ほかの人が変えた分を戻さないため
+      const changed = free.filter(b => b.checked !== b.defaultChecked);
       const ids = list => list.map(b => Number(b.dataset.id));
       const err = bg.querySelector('#pick-error');
       ev.target.disabled = true;
       err.hidden = true;
       try {
         if (bg.querySelector('#pick-default').checked) {
-          await ajax('tenrec_roster_set_default', { hide: ids(boxes.filter(b => !b.checked)) });
+          await ajax('tenrec_roster_set_default', { hide: ids(free.filter(b => !b.checked)), show: ids(free.filter(b => b.checked)) });
           Object.entries(dailyData).forEach(([d, v]) => { if (d !== ymd) v.hidden = undefined; }); // ほかの日は開いたときに読み直す
           // 初期設定が変わっても、この日が選んだとおりになるよう全員分を記録する
-          day.hidden = await ajax('tenrec_roster_select', { ymd, hide: ids(boxes.filter(b => !b.checked)), show: ids(boxes.filter(b => b.checked)) });
+          day.hidden = await ajax('tenrec_roster_select', { ymd, hide: ids(free.filter(b => !b.checked)), show: ids(free.filter(b => b.checked)) });
         } else if (changed.length) {
           day.hidden = await ajax('tenrec_roster_select', { ymd, hide: ids(changed.filter(b => !b.checked)), show: ids(changed.filter(b => b.checked)) });
         }
@@ -684,8 +703,9 @@
     <div id="daily-check"></div>
 
     <div class="daily-section">
-      <div class="card-title section-title">👥 点呼執行者</div>
-      <div class="form-row">
+      <div class="card-title section-title">👥 点呼執行者${currentBase ? `（${esc(currentBase)}）` : ''}</div>
+      ${currentBase ? '' : '<div id="staff-all"></div>'}
+      <div class="form-row"${currentBase ? '' : ' hidden'}>
         ${Object.entries(STAFF_LABELS).map(([f, label]) => `<div class="form-group"><label>${label.replace('②', '')}</label><div data-staff="${f}"></div></div>`).join('')}
       </div>
     </div>
@@ -737,12 +757,15 @@
     }
     rebuildRoster(currentDate);
 
+    const staff = staffOf(day, currentBase);
     document.querySelectorAll('[data-staff]').forEach(wrap => {
       const f = wrap.dataset.staff;
-      if (wrap.dataset.value === day[f] && wrap.firstChild) return;
-      wrap.dataset.value = day[f];
-      wrap.replaceChildren(makeStaffSelEl(day[f], f));
+      if (wrap.dataset.value === staff[f] && wrap.firstChild) return;
+      wrap.dataset.value = staff[f];
+      wrap.replaceChildren(makeStaffSelEl(staff[f], f));
     });
+    const staffAll = document.getElementById('staff-all');
+    if (staffAll) staffAll.innerHTML = staffLines(day, '').map(x => `<p>${esc(x)}</p>`).join('');
 
     const rows = new Map([...tbody.children].map(tr => [tr.dataset.rid, tr]));
     const shown = displayRows(currentDate);
@@ -759,9 +782,8 @@
     const draft = shown.filter(e => e._roster).length;
     const done = shown.filter(e => !e._roster && !isBlank(e)).length;
     const present = new Set(day.entries.map(entryEmployee).filter(Boolean).map(x => x.id));
-    const hidden = employees.filter(x => x.active && !present.has(x.id) && isHidden(currentDate, x.id) && (!currentAff || x.aff === currentAff)).length;
-    const unseen = day.entries.filter(e => !e._roster && !isBlank(e) && inScope(e) && !isVisible(e)).length;
-    document.getElementById('row-count').textContent = `入力済み ${done}行${currentView === 'done' ? '' : `　未入力 ${draft}人`}　表示していない ${hidden}人${unseen ? `（ほかに入力済み ${unseen}行）` : ''}`;
+    const hidden = baseEmployees().filter(x => !present.has(x.id) && isHidden(currentDate, x.id) && (!currentAff || x.aff === currentAff)).length;
+    document.getElementById('row-count').textContent = `入力済み ${done}行` + (CAN_EDIT || draft ? `${currentView === 'done' ? '' : `　未入力 ${draft}人`}　表示していない ${hidden}人` : '');
   }
 
   /**
@@ -800,8 +822,10 @@
     s.innerHTML = execOptions(selected);
     s.addEventListener('change', function () {
       const day = getOrCreateDay(currentDate);
-      const changes = { [field]: { from: day[field], to: this.value } };
-      day[field] = this.value;
+      const staff = staffOf(day, currentBase);
+      const changes = { [field]: { from: staff[field], to: this.value } };
+      staff[field] = this.value;
+      day.staff = Object.assign({}, day.staff, { [currentBase]: staff });
       enqueue({ kind: 'staff', ymd: currentDate, field, changes });
     });
     return lockIfViewer(s);
@@ -906,9 +930,11 @@
       if (n !== 1) s.classList.add('is-unset');
       choices.push(['keep', (n === 1 ? '' : '⚠ ') + e.driver + (n === 1 ? '' : n ? '（同姓同名）' : '（未照合）')]);
     }
-    employees.filter(x => x.active || String(x.id) === linked).forEach(x => choices.push([String(x.id), `${x.code} ${x.name}${x.active ? '' : '（退職）'}`]));
+    const others = [];
+    employees.filter(x => x.active || String(x.id) === linked).forEach(x => (currentBase && x.active && employeeBase(x) !== currentBase ? others : choices).push([String(x.id), `${x.code} ${x.name}${x.active ? '' : '（退職）'}`]));
     if (linked && !employees.some(x => String(x.id) === linked)) choices.push([linked, '⚠ ' + e.driver]);
-    s.innerHTML = choiceOptions(choices, linked || (e.driver ? 'keep' : ''));
+    s.innerHTML = choiceOptions(choices, linked || (e.driver ? 'keep' : ''))
+      + (others.length ? `<optgroup label="ほかの拠点">${choiceOptions(others, linked)}</optgroup>` : '');
     s.addEventListener('change', function () {
       if (this.value === 'keep') return;
       const emp = employees.find(x => String(x.id) === this.value);
@@ -1029,9 +1055,7 @@
       if (from !== to) changes[f] = { from, to };
       entry[f] = to;
     });
-    // 表示していない人を運転者に選んだら、表示する（サーバー側でも選択に加える）
-    const day = getOrCreateDay(ymd);
-    if (changes.empId && day.hidden) day.hidden = day.hidden.filter(id => id !== Number(changes.empId.to));
+    if (currentBase && changes.base && changes.base.to && changes.base.to !== currentBase) notice(`${entry.driver || '1行'}の記録を「${changes.base.to}」に移しました。この画面には出なくなります。`);
     if (Object.keys(changes).length) enqueue({ kind: 'row', ymd, rid, changes });
     syncRows();
   }
@@ -1114,7 +1138,7 @@
 
   async function clearDay(ymd) {
     if (currentAff) { notice('所属で絞り込んでいるときはクリアできません。「所属」を「全所属」にしてから操作してください。'); return; }
-    const target = currentBase ? `「${currentBase}」の行` : '全拠点の行と点呼執行者';
+    const target = `「${currentBase}」の行と点呼執行者`;
     await runDayAction(ymd, 'tenrec_daily_clear', { base: currentBase, message: `${formatDateJa(ymd)} の${target}をすべて消します。訂正履歴から元に戻せます。` }, 'クリア');
   }
 
@@ -1174,6 +1198,15 @@
     let list;
     try { list = await ajax('tenrec_daily_history', { ymd }); } catch (e) { notice('訂正履歴を読み込めませんでした。' + e.message); return; }
     const entries = getOrCreateDay(ymd).entries;
+    if (currentBase) {
+      // ほかの拠点だけの操作は出さない。拠点が分からないものは出す
+      list = list.filter(h => {
+        const e = h.rid && entries.find(x => x.rid === h.rid);
+        const a = Object.assign({}, h.after), b = Object.assign({}, h.before), old = [...(a.entries || []), ...(b.entries || [])]; // 空の内容は [] で届く
+        const bases = [a.base, b.base, e && e.base, ...old.map(x => x.base)].filter(Boolean);
+        return !bases.length || bases.includes(currentBase);
+      });
+    }
     const bg = document.createElement('div');
     bg.className = 'modal-bg open';
     bg.innerHTML = `<div class="modal modal-wide" role="dialog" aria-modal="true"><h3>🕘 訂正履歴　${formatDateJa(ymd)}</h3>
@@ -1254,6 +1287,14 @@
     return `統括: ${day.supervisor || '　'} / 運行管理者: ${day.manager || '　'} ${day.manager2 || '　'} / 補助者: ${day.helper || '　'} ${day.helper2 || '　'}`;
   }
 
+  /** 点呼執行者の表示。全拠点のときは、記録のある拠点ごとに1つ */
+  function staffLines(day, base) {
+    if (base) return [execSummary(staffOf(day, base))];
+    const own = Object.keys((day && day.staff) || {}).filter(b => Object.values(staffOf(day, b)).some(Boolean));
+    const common = Object.values(staffOf(day, '')).some(Boolean);
+    return [...(common || !own.length ? [execSummary(day)] : []), ...own.map(b => `【${b}】${execSummary(staffOf(day, b))}`)];
+  }
+
   /** 印刷する点呼時間。稼働日と違う日に実施したものは、必ず月日を付ける */
   function printTime(e, p, workYmd) {
     const time = val(e, p + 'Time');
@@ -1302,11 +1343,11 @@
   async function readyToPrint(ymds, base) {
     if (saver.queue.length) { alert('保存が終わっていない入力があります。保存してから印刷してください。'); return false; }
     if (!base) return true;
-    const n = ymds.reduce((t, d) => t + ((dailyData[d] && dailyData[d].entries) || []).filter(e => !e._local && !e.base && !isBlank(e)).length, 0);
+    const n = ymds.reduce((t, d) => t + ((dailyData[d] && dailyData[d].entries) || []).filter(e => !e._local && !e.base && inBase(e) && !isBlank(e)).length, 0);
     if (!n) return true;
     const r = await dialog({
       title: '拠点が未設定の行があります',
-      message: `拠点が未設定の行が ${n} 件あり、「${base}」の印刷には載りません。`,
+      message: `拠点が未設定の行が ${n} 件あり、「${base}」の印刷には載りません。「拠点」の列で選ぶか、「全拠点をまとめて見る」から印刷してください。`,
       buttons: [['', '戻る', 'btn-secondary'], ['ok', 'このまま印刷', 'btn-primary']]
     });
     return !!r.value;
@@ -1418,7 +1459,7 @@ window.onload = function() {
     if (!await readyToPrint([ymd], base) || !await loadForPrint(ymd.slice(0, 6), mode)) return;
     const titleStr = `${ymd.slice(0, 4)}-${ymd.slice(4, 6)}-${ymd.slice(6, 8)}　${formatDateJa(ymd)}${base ? '　' + base : ''}`;
     openPrintWin('日次点呼記録　' + titleStr, [{
-      title: titleStr, execStr: execSummary(dailyData[ymd]), rows: printRows(ymd, mode, base), ymd
+      title: titleStr, execStr: staffLines(dailyData[ymd], base).join('　'), rows: printRows(ymd, mode, base), ymd
     }], mode);
   }
 
@@ -1456,7 +1497,7 @@ window.onload = function() {
       const rows = printRows(ymd, mode, base);
       if (scope === 'all' && !rows.length) continue;
       const titleStr = `${warekiYear(y)}${m}月${d}日（${WEEKDAY_JA[ymdToDate(ymd).getDay()]}）${base ? '　' + base : ''}`;
-      pages.push({ title: titleStr, execStr: execSummary(day), rows, ymd });
+      pages.push({ title: titleStr, execStr: staffLines(day, base).join('　'), rows, ymd });
     }
     if (!pages.length) { alert(`${y}年${m}月にデータがありません。`); return; }
     openPrintWin(`月次点呼記録　${y}年${m}月`, pages, mode);
@@ -1471,14 +1512,10 @@ window.onload = function() {
     document.getElementById('btn-print-month-cancel').addEventListener('click', closePrintMonthModal);
     document.getElementById('btn-print-month').addEventListener('click', printMonth);
     document.getElementById('save-status').addEventListener('click', onStatusClick);
-    const baseSel = document.getElementById('base-select');
     try {
-      const saved = localStorage.getItem('tenrec_base') || '';
-      if ((D.bases || []).includes(saved)) currentBase = saved;
       const mode = localStorage.getItem('tenrec_print_mode');
       if (NOTE3[mode]) document.getElementById('print-mode').value = mode;
     } catch (e) { /* 初期値のまま */ }
-    baseSel.value = currentBase;
     const viewSel = document.getElementById('view-select');
     viewSel.addEventListener('change', function () { currentView = this.value; notice(''); rowOrder.clear(); syncRows(); refreshCheck(); });
     const affSel = document.getElementById('aff-select');
@@ -1486,13 +1523,6 @@ window.onload = function() {
       currentAff = this.value;
       try { localStorage.setItem('tenrec_aff', currentAff); } catch (e) { /* 今回だけ有効 */ }
       notice(''); rowOrder.clear(); syncRows(); refreshCheck();
-    });
-    baseSel.addEventListener('change', function () {
-      currentBase = this.value;
-      try { localStorage.setItem('tenrec_base', currentBase); } catch (e) { /* 今回だけ有効 */ }
-      const queued = new Set(saver.queue.map(q => q.rid));
-      Object.values(dailyData).forEach(day => { day.entries = day.entries.filter(e => !e._local || queued.has(e.rid)); });
-      renderDailyView(currentDate);
     });
     window.addEventListener('beforeunload', ev => {
       const a = document.activeElement;
@@ -1514,6 +1544,7 @@ window.onload = function() {
         ajax('tenrec_roster_get'),
       ]);
       setEmployees(list);
+      execMaster = execMaster.filter(e => !currentBase || !e.base || e.base === currentBase);
       if (!await loadMonthData(currentDate.slice(0, 6))) throw new Error('month');
     } catch (e) {
       // 記録を読めていない状態で入力させない
@@ -1523,7 +1554,7 @@ window.onload = function() {
       showLoading(false);
     }
 
-    const affs = [...new Map(employees.filter(x => x.active && x.aff).sort((a, b) => a.affSort - b.affSort).map(x => [x.aff, 1])).keys()];
+    const affs = [...new Map((currentBase ? baseEmployees() : employees.filter(x => x.active)).filter(x => x.aff).sort((a, b) => a.affSort - b.affSort).map(x => [x.aff, 1])).keys()];
     affSel.innerHTML = choiceOptions([['', '全所属'], ...affs.map(a => [a, a])], '');
     try {
       const savedAff = localStorage.getItem('tenrec_aff') || '';
@@ -1576,7 +1607,7 @@ window.onload = function() {
       for (const e of (day.entries || [])) {
         if (!e.car && !e.driver) continue;
         const lastEndPfx = getLastEndPrefix(e);
-        rows.push({
+        rows.push(Object.assign({
           date: ymd,
           car: e.car,
           driver: e.driver,
@@ -1587,12 +1618,7 @@ window.onload = function() {
           startMethod: e[START_PREFIX + 'Method'] || '',
           endTime: lastEndPfx ? hm(pointMinutes(e, lastEndPfx)) : '',  // 翌日は 26:30 の形式
           endMethod: lastEndPfx ? (e[lastEndPfx + 'Method'] || '') : '',
-          supervisor: day.supervisor,
-          manager: day.manager,
-          manager2: day.manager2,
-          helper: day.helper,
-          helper2: day.helper2,
-        });
+        }, staffOf(day, e.base || '')));
       }
     }
 
@@ -1830,13 +1856,68 @@ window.onload = function() {
     loadRosterMaster().then(paintMasterTables).catch(() => { $('vehicle-note').textContent = '「点呼画面に入る氏名」を読み込めませんでした。'; });
   }
 
+  /** 拠点の選択肢。廃止した拠点は、設定が残っている場合だけ出す */
+  function baseOptions(selected, blank) {
+    const list = [['', blank], ...D.bases.map(b => [b, b])];
+    if (selected && !D.bases.includes(selected)) list.push([selected, `⚠ ${selected}（廃止）`]);
+    return choiceOptions(list, selected || '');
+  }
+
+  function paintBaseTables() {
+    $('base-table').innerHTML = `<div class="tbl-wrap"><table><thead><tr><th>拠点</th><th>社員</th><th>状態</th><th></th></tr></thead><tbody>
+      ${D.bases.map(b => `<tr><td>${esc(b)}</td><td>${roster.affs.filter(a => a.base === b).reduce((n, a) => n + a.count, 0)}人</td><td>使用中</td>
+        <td><button type="button" class="btn btn-secondary btn-sm" data-base-op="retire" data-name="${esc(b)}">廃止</button></td></tr>`).join('')}
+      ${D.retired.map(b => `<tr><td>${esc(b)}</td><td>—</td><td>廃止</td>
+        <td class="nowrap"><button type="button" class="btn btn-secondary btn-sm btn-gap" data-base-op="add" data-name="${esc(b)}">再開</button>
+        <a class="btn btn-secondary btn-sm btn-gap" href="${esc(D.baseUrl + encodeURIComponent(b))}">記録を見る</a>
+        <button type="button" class="btn btn-danger btn-sm" data-base-op="delete" data-name="${esc(b)}">削除</button></td></tr>`).join('')}
+      </tbody></table></div>`;
+    $('aff-table').innerHTML = `<div class="tbl-wrap"><table><thead><tr><th>所属</th><th>社員</th><th>拠点</th></tr></thead><tbody>
+      ${roster.affs.length ? roster.affs.map(a => `<tr><td>${esc(a.name)}</td><td>${a.count}人</td>
+        <td><select class="tenrec-sel" data-aff="${a.id}" aria-label="${esc(a.name)}の拠点">
+          ${!a.base && !a.set ? '<option value="unset" selected>⚠ 決まっていません</option>' : ''}
+          ${D.bases.map(b => `<option value="${esc(b)}" ${b === a.base ? 'selected' : ''}>${esc(b)}</option>`).join('')}
+          <option value="" ${!a.base && a.set ? 'selected' : ''}>点呼の対象にしない</option></select></td></tr>`).join('') : '<tr><td colspan="3" class="td-empty">社員マスタを読み込めません</td></tr>'}
+      </tbody></table></div>`;
+    const unset = roster.affs.filter(a => !a.base && !a.set).map(a => a.name);
+    $('aff-note').textContent = unset.length ? `次の所属は拠点が決まっていないため、どの拠点の一覧にも出ません：${unset.join('、')}` : '';
+    const lost = execMaster.filter(e => e.base && !D.bases.includes(e.base)).map(e => e.name);
+    $('exec-note').textContent = lost.length ? `廃止した拠点のままの執行者がいます。使う場合は、拠点を選び直してください：${lost.join('、')}` : '';
+    const cur = $('exec-base').value, veh = $('veh-base').value;
+    $('exec-base').innerHTML = baseOptions(D.bases.includes(cur) ? cur : '', '全拠点');
+    $('veh-base').innerHTML = baseOptions(D.bases.includes(veh) ? veh : '', '自動（乗務員の所属）');
+  }
+
+  async function changeBase(op, name) {
+    const err = $('base-error');
+    err.hidden = true;
+    if (op === 'retire' || op === 'delete') {
+      const n = roster.affs.filter(a => a.base === name).reduce((t, a) => t + a.count, 0);
+      const r = await dialog({
+        title: `「${name}」を${op === 'retire' ? '廃止' : '削除'}します`,
+        message: op === 'delete' ? '点呼記録が1件もない拠点だけ削除できます。' : `拠点の選択画面に出なくなり、新しい入力ができなくなります。過去の記録は残り、いつでも再開できます。${n ? `\n\nこの拠点の所属に社員が ${n}人います。廃止したあと、下の表で新しい拠点を選んでください。` : ''}`,
+        buttons: [['', 'キャンセル', 'btn-secondary'], ['ok', op === 'retire' ? '廃止する' : '削除する', 'btn-danger']]
+      });
+      if (!r.value) return;
+    }
+    try {
+      const res = await ajax('tenrec_base_change', { op, name });
+      D.bases = res.bases;
+      D.retired = res.retired;
+      if (op === 'add') $('base-name').value = '';
+      renderMasterTables();
+    } catch (e) { err.textContent = e.message; err.hidden = false; }
+  }
+
   function paintMasterTables() {
+    paintBaseTables();
     // 執行者マスタ
     let html = `<div class="tbl-wrap"><table>
-      <thead><tr><th>名前</th><th>曜日区分</th><th>開始</th><th>終了</th><th></th></tr></thead><tbody>`;
-    if (!execMaster.length) html += '<tr><td colspan="5" class="td-empty">データなし</td></tr>';
+      <thead><tr><th>名前</th><th>曜日区分</th><th>開始</th><th>終了</th><th>拠点</th><th></th></tr></thead><tbody>`;
+    if (!execMaster.length) html += '<tr><td colspan="6" class="td-empty">データなし</td></tr>';
     execMaster.forEach(e => {
       html += `<tr><td>${esc(e.name)}</td><td>${esc(e.day)}</td><td class="td-mono">${esc(e.start || '—')}</td><td class="td-mono">${esc(e.end || '—')}</td>
+        <td><select class="tenrec-sel" data-exec-base="${Number(e.id)}" aria-label="${esc(e.name)}の拠点">${baseOptions(e.base, '全拠点')}</select></td>
         <td><button type="button" class="btn btn-danger btn-sm" data-exec-delete="${Number(e.id)}">削除</button></td></tr>`;
     });
     html += '</tbody></table></div>';
@@ -1846,14 +1927,19 @@ window.onload = function() {
     html = `<div class="tbl-wrap"><table>
       <thead><tr>
         <th>ID</th><th>運輸支局</th><th>分類番号</th><th>用途区別</th>
-        <th>一連指定番号</th><th>形状</th><th>乗務員</th><th>点呼画面に入る氏名</th><th>携帯電話番号</th><th></th>
+        <th>一連指定番号</th><th>形状</th><th>乗務員</th><th>点呼画面に入る氏名</th><th>拠点</th><th>携帯電話番号</th><th></th>
       </tr></thead><tbody>`;
-    if (!vehicleMaster.length) html += '<tr><td colspan="10" class="td-empty">データなし</td></tr>';
+    if (!vehicleMaster.length) html += '<tr><td colspan="11" class="td-empty">データなし</td></tr>';
     const carOf = new Map(roster.cars.map(c => [c.label, c]));
     const usedName = v => {
       const c = carOf.get(carLabel(v));
       const emp = c && empById.get(String(c.empId));
       return emp ? esc(emp.name) : '—';
+    };
+    const usedBase = v => {
+      const base = (carOf.get(carLabel(v)) || {}).base || '';
+      const gone = v.base && !D.bases.includes(v.base) ? `<br><small>⚠ 設定は${esc(v.base)}（廃止）</small>` : '';
+      return (base ? esc(base) + (v.base === base ? '' : '<br><small>自動</small>') : '全拠点') + gone;
     };
     const missing = roster.cars.length ? vehicleMaster.filter(v => v.driver && usedName(v) === '—') : [];
     $('vehicle-note').textContent = missing.length
@@ -1868,6 +1954,7 @@ window.onload = function() {
         <td>${esc(v.type || '—')}</td>
         <td>${esc(v.driver || '—')}</td>
         <td>${usedName(v)}</td>
+        <td>${usedBase(v)}</td>
         <td class="td-mono">${esc(v.tel || '—')}</td>
         <td class="nowrap">
           <button type="button" class="btn btn-secondary btn-sm btn-gap" data-vehicle-edit="${Number(v.id)}">編集</button>
@@ -1890,7 +1977,7 @@ window.onload = function() {
   async function addExec() {
     const name = $('exec-name').value.trim();
     if (!name) { alert('名前を入力してください。'); return; }
-    const data = { name, day: $('exec-day').value, start: $('exec-start').value, end: $('exec-end').value };
+    const data = { name, day: $('exec-day').value, start: $('exec-start').value, end: $('exec-end').value, base: $('exec-base').value };
     try {
       const res = await ajax('tenrec_exec_save', data);
       execMaster.push(Object.assign({ id: res.id }, data));
@@ -1921,6 +2008,7 @@ window.onload = function() {
       type: $('veh-type').value,
       driver: $('veh-driver').value.trim(),
       tel: $('veh-tel').value.trim(),
+      base: $('veh-base').value,
     };
 
     // 新しい形状は選択肢に自動登録（失敗しても保存は続ける）
@@ -1963,6 +2051,7 @@ window.onload = function() {
     $('veh-type').value = v.type || '低床冷蔵ウイング';
     $('veh-driver').value = v.driver || '';
     $('veh-tel').value = v.tel || '';
+    $('veh-base').value = D.bases.includes(v.base) ? v.base : '';
     $('veh-employee-code').value = '';
     $('veh-crew-code').value = '';
     $('veh-lookup-status').textContent = '';
@@ -1975,7 +2064,7 @@ window.onload = function() {
 
   function cancelVehicleEdit() {
     vehEditId = null;
-    ['veh-seq', 'veh-bureau', 'veh-class', 'veh-usage', 'veh-num', 'veh-driver', 'veh-tel', 'veh-employee-code', 'veh-crew-code']
+    ['veh-seq', 'veh-bureau', 'veh-class', 'veh-usage', 'veh-num', 'veh-driver', 'veh-tel', 'veh-base', 'veh-employee-code', 'veh-crew-code']
       .forEach(id => { $(id).value = ''; });
     $('veh-lookup-status').textContent = '';
     $('veh-form-title').textContent = '🚛 車両・運転者マスタ（手動追加）';
@@ -2041,10 +2130,11 @@ window.onload = function() {
     reader.onload = e => {
       const rows = parseCSV(e.target.result);
       if (rows.length < 2) { $('csv-preview').innerHTML = '<div class="alert alert-warn">データ行が見つかりません。</div>'; return; }
-      const preview = rows.slice(1).map((r, i) => ({
+      const hasBase = rows[0].length > 8; // 拠点の列がない以前の CSV では、登録済みの拠点を変えない
+      const preview = rows.slice(1).map((r, i) => Object.assign({
         seq: r[0] || String(i + 1), bureau: r[1] || '', classNo: r[2] || '', usage: r[3] || '',
         num: r[4] || '', type: r[5] || 'その他', driver: r[6] || '', tel: r[7] || ''
-      })).filter(r => r.bureau || r.classNo || r.num);
+      }, hasBase ? { base: r[8] || '' } : {})).filter(r => r.bureau || r.classNo || r.num);
       if (!preview.length) { $('csv-preview').innerHTML = '<div class="alert alert-warn">有効なデータが見つかりませんでした。</div>'; return; }
       csvPreview = preview;
 
@@ -2056,7 +2146,7 @@ window.onload = function() {
         </div></div>
         <div class="tbl-wrap"><table><thead><tr>
           <th>ID</th><th>運輸支局</th><th>分類番号</th><th>用途区別</th><th>一連指定番号</th>
-          <th>形状</th><th>乗務員</th><th>携帯電話番号</th><th>状態</th>
+          <th>形状</th><th>乗務員</th><th>携帯電話番号</th><th>拠点</th><th>状態</th>
         </tr></thead><tbody>`;
       preview.forEach(r => {
         const key = [r.bureau, r.classNo, r.usage, r.num].join('_');
@@ -2064,6 +2154,7 @@ window.onload = function() {
         html += `<tr><td>${esc(r.seq)}</td><td>${esc(r.bureau || '—')}</td><td>${esc(r.classNo || '—')}</td>
           <td>${esc(r.usage || '—')}</td><td>${esc(r.num || '—')}</td><td>${esc(r.type)}</td>
           <td>${esc(r.driver || '—')}</td><td>${esc(r.tel || '—')}</td>
+          <td>${r.base === undefined ? '変更なし' : !r.base ? '自動' : D.bases.includes(r.base) ? esc(r.base) : `⚠ ${esc(r.base)}は登録がないため、自動にします`}</td>
           <td><span class="badge ${exists ? 'badge-red' : 'badge-green'}">${exists ? '上書き' : '新規'}</span></td></tr>`;
       });
       html += '</tbody></table></div>';
@@ -2088,12 +2179,12 @@ window.onload = function() {
   }
 
   function downloadVehicleCSVTemplate() {
-    downloadCSV('ID,運輸支局,分類番号,用途区別,一連指定番号,形状,乗務員,携帯電話番号\n1,青森,100,あ,1234,低床冷蔵ウイング,,\n', '車両マスタ_テンプレート.csv');
+    downloadCSV('ID,運輸支局,分類番号,用途区別,一連指定番号,形状,乗務員,携帯電話番号,拠点\n1,青森,100,あ,1234,低床冷蔵ウイング,,,\n', '車両マスタ_テンプレート.csv');
   }
 
   function exportVehicleCSV() {
-    const header = 'ID,運輸支局,分類番号,用途区別,一連指定番号,形状,乗務員,携帯電話番号\n';
-    const rows = vehicleMaster.map(v => [v.seq, v.bureau, v.classNo, v.usage, v.num, v.type, v.driver, v.tel]
+    const header = 'ID,運輸支局,分類番号,用途区別,一連指定番号,形状,乗務員,携帯電話番号,拠点\n';
+    const rows = vehicleMaster.map(v => [v.seq, v.bureau, v.classNo, v.usage, v.num, v.type, v.driver, v.tel, v.base]
       .map(x => `"${String(x || '').replace(/"/g, '""')}"`).join(',')).join('\n');
     downloadCSV(header + rows, `車両マスタ_${new Date().toISOString().slice(0, 10)}.csv`);
   }
@@ -2118,6 +2209,26 @@ window.onload = function() {
     $('btn-csv-template').addEventListener('click', downloadVehicleCSVTemplate);
     $('btn-csv-export').addEventListener('click', exportVehicleCSV);
 
+    $('exec-table').addEventListener('change', async ev => {
+      if (!ev.target.dataset.execBase) return;
+      const e = execMaster.find(x => x.id === Number(ev.target.dataset.execBase));
+      try {
+        await ajax('tenrec_exec_set_base', { id: e.id, base: ev.target.value });
+        e.base = ev.target.value;
+      } catch (err) { alert('保存に失敗しました: ' + err.message); }
+      paintMasterTables();
+    });
+    $('btn-add-base').addEventListener('click', () => changeBase('add', $('base-name').value.trim()));
+    $('base-table').addEventListener('click', ev => {
+      if (ev.target.dataset.baseOp) changeBase(ev.target.dataset.baseOp, ev.target.dataset.name);
+    });
+    $('aff-table').addEventListener('change', async ev => {
+      if (ev.target.dataset.aff === undefined || ev.target.value === 'unset') return;
+      try { await ajax('tenrec_roster_set_aff_base', { aff: ev.target.dataset.aff, base: ev.target.value }); } catch (err) { alert('保存に失敗しました: ' + err.message); }
+      renderMasterTables();
+    });
+    const tab = location.hash && document.querySelector(`.tab-btn[data-tab="${CSS.escape(location.hash.slice(1))}"]`);
+    if (tab) tab.click();
     $('exec-table').addEventListener('click', ev => {
       const btn = ev.target.closest('[data-exec-delete]');
       if (btn) deleteExec(Number(btn.dataset.execDelete));

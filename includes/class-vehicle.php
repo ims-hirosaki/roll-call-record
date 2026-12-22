@@ -32,13 +32,17 @@ class TENREC_Vehicle {
             $value        = isset( $item[ $key ] ) && is_scalar( $item[ $key ] ) ? (string) $item[ $key ] : '';
             $data[ $col ] = sanitize_text_field( $value );
         }
+        // 拠点の列がない CSV で上書きしても、登録済みの拠点を消さない
+        if ( isset( $item['base'] ) && is_scalar( $item['base'] ) ) {
+            $data['base'] = TENREC_Base::valid( (string) $item['base'] );
+        }
         return $data;
     }
 
     /**
      * 一覧を取得する。
      *
-     * @return array [ [ id, seq, bureau, classNo, usage, num, type, driver, tel ], ... ]
+     * @return array [ [ id, seq, bureau, classNo, usage, num, type, driver, tel, base ], ... ]（base が空 = 乗務員の所属で決まる）
      */
     public static function get_list() {
         global $wpdb;
@@ -48,7 +52,7 @@ class TENREC_Vehicle {
             ARRAY_A
         );
         return array_map( function ( $r ) {
-            $item = array( 'id' => (int) $r['id'] );
+            $item = array( 'id' => (int) $r['id'], 'base' => $r['base'] );
             foreach ( TENREC_Vehicle::FIELD_MAP as $key => $col ) {
                 $item[ $key ] = $r[ $col ];
             }

@@ -38,6 +38,9 @@ class TENREC_Admin_Menu {
             'tenrec_roster_get'           => array( 'TENREC_Roster', 'ajax_get' ),
             'tenrec_roster_select'        => array( 'TENREC_Roster', 'ajax_select' ),
             'tenrec_roster_set_default'   => array( 'TENREC_Roster', 'ajax_set_default' ),
+            'tenrec_base_change'          => array( 'TENREC_Base', 'ajax_change' ),
+            'tenrec_roster_set_aff_base'  => array( 'TENREC_Roster', 'ajax_set_aff_base' ),
+            'tenrec_exec_set_base'        => array( 'TENREC_Exec', 'ajax_set_base' ),
             'tenrec_exec_get_list'        => array( 'TENREC_Exec', 'ajax_get_list' ),
             'tenrec_exec_save'            => array( 'TENREC_Exec', 'ajax_save' ),
             'tenrec_exec_delete'          => array( 'TENREC_Exec', 'ajax_delete' ),
@@ -77,12 +80,28 @@ class TENREC_Admin_Menu {
         return isset( self::pages()[ $page ] ) ? $page : '';
     }
 
+    /**
+     * 日毎点呼記録で開いている拠点。
+     *
+     * @return string|null 拠点名。'' = 全拠点（見る・印刷だけ）、null = まだ選んでいない
+     */
+    public static function current_base() {
+        $base = isset( $_GET['base'] ) ? sanitize_text_field( wp_unslash( $_GET['base'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+        if ( 'all' === $base ) return '';
+        return in_array( $base, array_merge( TENREC_Base::active(), TENREC_Base::retired() ), true ) ? $base : null;
+    }
+
+    public static function base_url( $base ) {
+        return add_query_arg( array( 'page' => 'tenrec', 'base' => rawurlencode( '' === $base ? 'all' : $base ) ), admin_url( 'admin.php' ) );
+    }
+
     public static function enqueue_assets( $hook ) {
         // $hook はサブメニューで親メニュー名が入り不安定なため、既存プラグインと同様に $_GET['page'] で判定する
         $page = self::current_page();
         if ( '' === $page ) return;
 
-        $def = self::pages()[ $page ];
+        $def  = self::pages()[ $page ];
+        $base = 'tenrec' === $page ? self::current_base() : '';
 
         wp_enqueue_style(
             'tenrec-admin',
@@ -100,9 +119,13 @@ class TENREC_Admin_Menu {
         wp_localize_script( 'tenrec-admin', 'tenrecData', array(
             'ajaxUrl' => admin_url( 'admin-ajax.php' ),
             'nonce'   => wp_create_nonce( TENREC_Ajax_Helper::NONCE_ACTION ),
-            'page'    => $def[2],
-            'canEdit' => TENREC_Caps::can( TENREC_Caps::EDIT ),
-            'bases'   => TENREC_Daily::bases(),
+            'page'    => null === $base ? 'choose' : $def[2],
+            'base'    => (string) $base,
+            // 全拠点と廃止した拠点は、見る・印刷だけ
+            'canEdit' => TENREC_Caps::can( TENREC_Caps::EDIT ) && ( 'tenrec' !== $page || '' !== TENREC_Base::valid( (string) $base ) ),
+            'bases'   => TENREC_Base::active(),
+            'retired' => TENREC_Base::retired(),
+            'baseUrl' => admin_url( 'admin.php?page=tenrec&base=' ),
             'today'   => current_time( 'Ymd' ),
         ) );
     }
@@ -115,7 +138,7 @@ class TENREC_Admin_Menu {
         if ( ! current_user_can( $def[0] ) ) {
             wp_die( '権限がありません。', '', array( 'response' => 403 ) );
         }
-        require TENREC_PLUGIN_DIR . 'admin/views/' . $def[1];
+        require TENREC_PLUGIN_DIR . 'admin/views/' . ( 'tenrec' === $page && null === self::current_base() ? 'choose.php' : $def[1] );
     }
 }
 
