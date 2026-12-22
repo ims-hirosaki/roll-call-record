@@ -18,6 +18,16 @@
                 <?php endforeach; ?>
             </select>
         </label>
+        <label class="tenrec-inline-field" data-roster-only>所属
+            <select id="aff-select"></select>
+        </label>
+        <label class="tenrec-inline-field" data-roster-only>表示
+            <select id="view-select">
+                <option value="all">全員（休みを除く）</option>
+                <option value="done">入力済みだけ</option>
+                <option value="off">休みの人も表示</option>
+            </select>
+        </label>
         <div class="month-picker-right">
             <label class="tenrec-inline-field">翌日の点呼
                 <select id="print-mode" title="日をまたいだ点呼を、どちらの日の表に印刷するか">

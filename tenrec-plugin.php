@@ -2,7 +2,7 @@
 /**
  * Plugin Name: 点呼記録システム
  * Description: 有限会社たんぽぽ運送 — 点呼記録・日常点検表・執行者／車両マスタの管理
- * Version:     2.2.0
+ * Version:     2.3.0
  * Author:      たんぽぽ運送システム
  * Text Domain: tenrec
  *
@@ -14,7 +14,7 @@
 if ( ! defined( 'ABSPATH' ) ) exit;
 
 // ── 定数 ─────────────────────────────────────────────
-define( 'TENREC_VERSION',    '2.2.0' );
+define( 'TENREC_VERSION',    '2.3.0' );
 define( 'TENREC_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'TENREC_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 
@@ -25,6 +25,7 @@ define( 'TENREC_TABLE_DAILY',    'tenrec_daily' );
 define( 'TENREC_TABLE_EXECS',    'tenrec_execs' );
 define( 'TENREC_TABLE_VEHICLES', 'tenrec_vehicles' );
 define( 'TENREC_TABLE_HISTORY',  'tenrec_history' );
+define( 'TENREC_TABLE_DAYOFF',   'tenrec_dayoff' );
 
 // ── 依存ファイル読み込み ──────────────────────────────
 require_once TENREC_PLUGIN_DIR . 'includes/class-caps.php';
@@ -37,6 +38,7 @@ require_once TENREC_PLUGIN_DIR . 'includes/class-frame.php';
 require_once TENREC_PLUGIN_DIR . 'includes/class-exec.php';
 require_once TENREC_PLUGIN_DIR . 'includes/class-vehicle.php';
 require_once TENREC_PLUGIN_DIR . 'includes/class-vehicle-type.php';
+require_once TENREC_PLUGIN_DIR . 'includes/class-roster.php';
 require_once TENREC_PLUGIN_DIR . 'admin/class-admin-menu.php';
 
 // ── 有効化フック ──────────────────────────────────────

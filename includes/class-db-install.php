@@ -7,7 +7,7 @@ if ( ! defined( 'ABSPATH' ) ) exit;
 class TENREC_DB_Install {
 
     /** スキーマのバージョン（テーブル構造を変えたときだけ上げる） */
-    const DB_VERSION = '1.1.0';
+    const DB_VERSION = '1.2.0';
 
     public static function install() {
         global $wpdb;
@@ -74,7 +74,18 @@ class TENREC_DB_Install {
             KEY ymd (ymd)
         ) {$charset};";
 
+        // 休み（点呼の一覧から隠す人。日ごと）
+        $dayoff     = $wpdb->prefix . TENREC_TABLE_DAYOFF;
+        $sql_dayoff = "CREATE TABLE IF NOT EXISTS {$dayoff} (
+            ymd CHAR(8) NOT NULL,
+            employee_id BIGINT UNSIGNED NOT NULL,
+            user_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
+            created_at DATETIME NOT NULL,
+            PRIMARY KEY (ymd, employee_id)
+        ) {$charset};";
+
         require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+        dbDelta( $sql_dayoff );
         dbDelta( $sql_history );
         dbDelta( $sql_daily );
         dbDelta( $sql_execs );
@@ -92,9 +103,11 @@ class TENREC_DB_Install {
             $wpdb->query( "ALTER TABLE {$daily} ADD COLUMN helper2 VARCHAR(100) DEFAULT '' AFTER helper" );
         }
 
-        // 履歴を残せない状態で完了扱いにしない（次に管理画面を開いたときに再実行される）
-        if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $history ) ) ) !== $history ) {
-            return;
+        // テーブルが足りない状態で完了扱いにしない（次に管理画面を開いたときに再実行される）
+        foreach ( array( $history, $dayoff ) as $t ) {
+            if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $t ) ) ) !== $t ) {
+                return;
+            }
         }
 
         update_option( 'tenrec_db_version', self::DB_VERSION );

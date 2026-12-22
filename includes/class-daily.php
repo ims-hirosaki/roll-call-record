@@ -8,7 +8,7 @@ if ( ! defined( 'ABSPATH' ) ) exit;
  * entries の既存の項目は attendance-manager も読み取っているため変更しないこと（追加は可）。
  *
  * v2.2.0 で追加した項目:
- *   rid             行の識別子（保存・履歴の対象を特定する）
+ *   rid             行の識別子（保存・履歴の対象を特定する）。e＋社員id は、社員一覧から入力した行
  *   empId, empCode  社員（wp_emp_master の id と社員コード）。driver には社員マスタの氏名が入る
  *   base            拠点
  *   g1Day～g7Day    点呼を実施した日。稼働日から何日後か（0=当日、1=翌日…）。空は「未確認」（以前のデータ）
@@ -400,7 +400,7 @@ class TENREC_Daily {
     }
 
     /**
-     * 前日の車番・運転者などを追加する。入力済みの行は消さない。
+     * 前日の車番・運転者などを追加する。入力済みの行は消さず、その日にすでに行がある人・休みの人は追加しない。
      * 点呼そのもの（方法・確認・時間・実施日・測定結果・執行者）と指示事項は引き継がない。
      */
     public static function copy_prev( $ymd, $base ) {
@@ -416,14 +416,21 @@ class TENREC_Daily {
             return self::error( 'no_prev', '前日のデータがありません。' );
         }
 
-        return self::mutate( $ymd, '', function ( $day ) use ( $prev, $rows ) {
+        $off = array_map( function ( $id ) {
+            $e = TENREC_Employee::find( $id );
+            return $e ? TENREC_Employee::normalize_name( $e['name'] ) : '';
+        }, TENREC_Roster::days_off( $ymd ) );
+
+        return self::mutate( $ymd, '', function ( $day ) use ( $prev, $rows, $off ) {
+            // 運転者がいる行は人で、いない行は車番と拠点で比べる
             $key = function ( $e ) {
-                return wp_json_encode( array( $e['car'] ?? '', TENREC_Employee::normalize_name( $e['driver'] ?? '' ), $e['base'] ?? '' ) );
+                $name = TENREC_Employee::normalize_name( $e['driver'] ?? '' );
+                return '' !== $name ? $name : wp_json_encode( array( $e['car'] ?? '', $e['base'] ?? '' ) );
             };
             $exists = array_map( $key, $day['entries'] );
             $added  = array();
             foreach ( $rows as $e ) {
-                if ( in_array( $key( $e ), $exists, true ) ) {
+                if ( in_array( $key( $e ), $exists, true ) || in_array( $key( $e ), $off, true ) ) {
                     continue;
                 }
                 $new = array( 'rid' => 'r' . str_replace( '-', '', wp_generate_uuid4() ) ) + self::empty_entry();
@@ -459,11 +466,21 @@ class TENREC_Daily {
             return self::error( 'not_found', '復元できる履歴が見つかりません。' );
         }
         return self::mutate( $h['ymd'], '履歴 #' . $h['id'] . ' から復元', function ( $day ) use ( $h ) {
+            foreach ( TENREC_History::get_day( $h['ymd'] ) as $x ) {
+                if ( 'restore' === $x['action'] && isset( $x['after']['from'] ) && $x['after']['from'] === $h['id'] ) {
+                    return self::error( 'restored', 'すでに復元されています。' );
+                }
+            }
             $added = array();
             foreach ( isset( $h['before']['entries'] ) ? $h['before']['entries'] : array() as $e ) {
-                if ( self::find_row( $day['entries'], $e['rid'] ) < 0 ) {
-                    $added[] = $e;
+                if ( self::find_row( $day['entries'], $e['rid'] ) >= 0 ) {
+                    if ( ! preg_match( '/^e\d/', $e['rid'] ) ) {
+                        continue;
+                    }
+                    // 社員一覧の行は識別子が社員ごとに決まっている。消したあとに入力し直した行は、別の行として残す
+                    $e['rid'] = 'r' . str_replace( '-', '', wp_generate_uuid4() );
                 }
+                $added[] = $e;
             }
             $staff = array();
             foreach ( isset( $h['before']['staff'] ) ? $h['before']['staff'] : array() as $f => $v ) {
@@ -476,7 +493,7 @@ class TENREC_Daily {
                 return self::error( 'restored', 'すでに復元されています。' );
             }
             $day['entries'] = array_merge( $day['entries'], $added );
-            return array( 'day' => $day, 'log' => array( array( '', 'restore', array(), array( 'entries' => $added, 'staff' => $staff ) ) ) );
+            return array( 'day' => $day, 'log' => array( array( '', 'restore', array(), array( 'entries' => $added, 'staff' => $staff, 'from' => $h['id'] ) ) ) );
         } );
     }
 
@@ -512,7 +529,9 @@ class TENREC_Daily {
     /** 1日分を取得 */
     public static function ajax_get_one() {
         TENREC_Ajax_Helper::verify( TENREC_Caps::cap( TENREC_Caps::VIEW ) );
-        wp_send_json_success( self::get_one( TENREC_Ajax_Helper::ymd_param() ) );
+        $ymd = TENREC_Ajax_Helper::ymd_param();
+        $day = self::get_one( $ymd );
+        wp_send_json_success( ( $day ? $day : self::empty_day() ) + array( 'off' => TENREC_Roster::days_off( $ymd ) ) );
     }
 
     /**

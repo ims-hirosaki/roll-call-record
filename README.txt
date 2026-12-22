@@ -1,5 +1,5 @@
 === 点呼記録システム ===
-Version: 2.2.0
+Version: 2.3.0
 
 == 概要 ==
 日毎の点呼記録簿・リスト集計・日常点検表・マスタ（執行者／車両）を管理する WordPress 管理画面プラグイン。
@@ -9,6 +9,11 @@ v2.2.0 で、勤怠計算の元データとして使えるように入力と保�
   ・変更した項目だけを保存し、ほかの人の変更と食い違えば確認を出す。保存できなければ画面に表示する
   ・訂正履歴（wp_tenrec_history）を残し、削除・クリアした行を復元できる
   ・時刻のもれ・重なりなどを「確認が必要な記録」に表示する
+
+v2.3.0 で、日毎点呼記録に在籍中の社員を最初から並べるようにした。
+  ・所属・いつもの車番・氏名を入れた行を表示する。入力するまで保存・印刷しない
+  ・「休み」にした人は、その日の一覧から全員の画面で隠れる（wp_tenrec_dayoff。勤怠管理の休日とは連動しない）
+  ・点呼をしない人は「マスタ管理 → 社員・いつもの車番」で一覧から外せる（option: tenrec_roster_excluded）
 
 == 更新時の注意 ==
 v2.1 以前の画面を開いたままだと保存できない（古い画面には保存エラーが表示されない）。
@@ -36,6 +41,7 @@ roll-call-record/
 │   ├── class-history.php          ← 訂正履歴（wp_tenrec_history）
 │   ├── class-exec.php             ← 執行者マスタ（wp_tenrec_execs）
 │   ├── class-vehicle.php          ← 車両マスタ（wp_tenrec_vehicles）・社員マスタ照会
+│   ├── class-roster.php           ← 最初から並べる社員・いつもの車番・休み
 │   └── class-vehicle-type.php     ← 車種リスト（option: tenrec_vehicle_types）
 ├── admin/
 │   ├── class-admin-menu.php       ← メニュー・アセット読み込み・AJAX アクション登録
@@ -61,12 +67,13 @@ roll-call-record/
 == AJAX アクション（admin-ajax.php / nonce: tenrec_nonce） ==
 閲覧権限:
   tenrec_daily_get_range（from, to: YYYYMMDD）/ tenrec_daily_get_one（ymd）
-  tenrec_daily_history（ymd）/ tenrec_daily_check（ymd）/ tenrec_employee_get_list
+  tenrec_daily_history（ymd）/ tenrec_daily_check（ymd）/ tenrec_employee_get_list / tenrec_roster_get
   tenrec_exec_get_list / tenrec_vehicle_get_list / tenrec_vehicle_type_get
 編集権限:
   tenrec_daily_save_row / tenrec_daily_save_staff / tenrec_daily_delete_row
   tenrec_daily_clear / tenrec_daily_copy_prev / tenrec_daily_restore
   （tenrec_daily_save / tenrec_daily_delete は v2.1 以前の画面用。常にエラーを返す）
+  tenrec_roster_day_off（ymd, ids, off）/ tenrec_roster_exclude（id, excluded）
   tenrec_exec_save / tenrec_exec_delete
   tenrec_vehicle_save / tenrec_vehicle_delete / tenrec_vehicle_bulk（CSV 取込）
   tenrec_lookup_employee（社員コード → 氏名・電話）
@@ -78,5 +85,9 @@ wp_tenrec_daily の entries（JSON）は勤怠管理プラグイン（attendance
 勤怠管理が今使っているのは運転者名（driver）だけ。点呼時刻は g1_time という名前で読もうとしているが、
 この画面が保存する名前は g1Time なので使われていない。g1_time を追加すると現行の勤怠の数字が変わるため、追加しないこと。
 勤務枠は tenrec_get_work_frames( $from, $to, $employee_id ) で取得できる。
+
+いつもの車番は、フェリー手当（ferry-allowance-manager）の乗車名マスタを FA_Boarding_Name::get_map_for_js() で読む。
+登録がない人・車番は、車両・運転者マスタの氏名で補う。車番は一連指定番号で照合し、
+車両マスタにない車両は車両管理（vehicle-manager）のテーブルから読む。いずれも読み取りだけで、書き込まない。
 
 拠点の選択肢は option: tenrec_bases（初期値 本社・札幌・熊本）。
