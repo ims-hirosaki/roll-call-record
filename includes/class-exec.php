@@ -57,7 +57,122 @@ class TENREC_Exec {
         return $wpdb->delete( self::table(), array( 'id' => (int) $id ) );
     }
 
+    /**
+     * CSV の各行を調べて、登録するかどうかを決める（登録はしない）。
+     * 登録済みの行は変えない。曜日区分・時刻・拠点が読めない行は、推測で直さずエラーにする
+     * （空や誤りのまま入れると、点呼画面で全時間帯の執行者として選ばれてしまうため）。
+     *
+     * @param array $items    [ [ name, day, start, end, base ], ... ]　base がない行は、拠点の列がない CSV
+     * @param array $existing get_list() の結果
+     * @param array $bases    使っている拠点
+     * @return array [ [ name, day, start, end, base, status: new|same|error, note ], ... ]
+     */
+    public static function plan_bulk( $items, $existing, $bases ) {
+        $names = array(); // [ 空白を除いた氏名 => 登録済みの表記 ]
+        $known = array(); // [ 氏名・曜日・時間帯 => [ 拠点, ... ] ]
+        $key   = function ( $r ) {
+            return implode( '|', array( TENREC_Employee::normalize_name( $r['name'] ), $r['day'], $r['start'], $r['end'] ) );
+        };
+        foreach ( $existing as $e ) {
+            $names += array( TENREC_Employee::normalize_name( $e['name'] ) => $e['name'] );
+            $known[ $key( $e ) ][] = $e['base'];
+        }
+
+        $plan = array();
+        foreach ( (array) $items as $item ) {
+            if ( ! is_array( $item ) ) {
+                continue;
+            }
+            $get = function ( $field ) use ( $item ) {
+                $v = $item[ $field ] ?? '';
+                return is_scalar( $v ) ? sanitize_text_field( (string) $v ) : '';
+            };
+            $name   = $get( 'name' );
+            $day    = self::csv_day( $get( 'day' ) );
+            $start  = self::csv_time( $get( 'start' ) );
+            $end    = self::csv_time( $get( 'end' ) );
+            $base   = '全拠点' === $get( 'base' ) ? '' : $get( 'base' );
+            $errors = array();
+            if ( '' === TENREC_Employee::normalize_name( $name ) ) {
+                $errors[] = '名前がありません';
+            } elseif ( mb_strlen( $name ) > 100 ) {
+                $errors[] = '名前が長すぎます';
+            }
+            if ( null === $day ) {
+                $errors[] = '曜日区分は「月～土」「日曜日」「全日」のどれかにしてください';
+            }
+            if ( null === $start || null === $end ) {
+                $errors[] = '時刻は 9:00 のように入力してください（0:00～23:59）';
+            } elseif ( ( '' === $start ) !== ( '' === $end ) ) {
+                $errors[] = '開始時刻と終了時刻は、両方入れるか、両方空にしてください';
+            }
+            if ( '' !== $base && ! in_array( $base, $bases, true ) ) {
+                $errors[] = "拠点「{$base}」は登録がありません";
+            }
+
+            $row = array(
+                'name'  => $names[ TENREC_Employee::normalize_name( $name ) ] ?? $name,
+                'day'   => $day ?? $get( 'day' ),
+                'start' => $start ?? $get( 'start' ),
+                'end'   => $end ?? $get( 'end' ),
+                'base'  => $base,
+            );
+            if ( $errors ) {
+                $plan[] = $row + array( 'status' => 'error', 'note' => implode( '。', $errors ) );
+                continue;
+            }
+            $k     = $key( $row );
+            $found = $known[ $k ] ?? array();
+            if ( $found && ( ! isset( $item['base'] ) || in_array( $base, $found, true ) ) ) {
+                $row['base'] = isset( $item['base'] ) ? $base : $found[0];
+                $plan[]      = $row + array( 'status' => 'same', 'note' => '' );
+                continue;
+            }
+            $names += array( TENREC_Employee::normalize_name( $name ) => $name );
+            $known[ $k ][] = $base;
+            $plan[] = $row + array( 'status' => 'new', 'note' => $found ? '同じ時間帯が別の拠点で登録済みです' : '' );
+        }
+        return $plan;
+    }
+
+    /** 曜日区分。「～」の文字の違い（Excel・Mac・半角）はそろえる。読めなければ null */
+    private static function csv_day( $text ) {
+        $map = array( '月～土' => '月～土', '日曜日' => '日曜日', '日曜' => '日曜日', '日' => '日曜日', '全日' => '全日' );
+        return $map[ str_replace( array( "\u{301C}", '~' ), '～', TENREC_Employee::normalize_name( $text ) ) ] ?? null;
+    }
+
+    /** 時刻を HH:MM にそろえる。空は空のまま、読めなければ null */
+    private static function csv_time( $text ) {
+        $text = TENREC_Employee::normalize_name( mb_convert_kana( $text, 'as' ) );
+        if ( '' === $text ) {
+            return '';
+        }
+        if ( ! preg_match( '/^(\d{1,2}):(\d{2})(?::\d{2})?$/', $text, $m ) || $m[1] > 23 || $m[2] > 59 ) {
+            return null;
+        }
+        return sprintf( '%02d:%02d', $m[1], $m[2] );
+    }
+
     // ── AJAX ─────────────────────────────────────────────
+
+    /** CSV 一括登録。commit が 1 でなければ、確認用の結果だけを返す */
+    public static function ajax_bulk() {
+        TENREC_Ajax_Helper::verify( TENREC_Caps::cap( TENREC_Caps::EDIT ) );
+        $plan  = self::plan_bulk( TENREC_Ajax_Helper::json_param( 'items' ), self::get_list(), TENREC_Base::active() );
+        $added = 0;
+        if ( '1' === TENREC_Ajax_Helper::text_param( 'commit' ) ) {
+            foreach ( $plan as $row ) {
+                if ( 'new' !== $row['status'] ) {
+                    continue;
+                }
+                if ( ! self::insert( $row ) ) {
+                    wp_send_json_error( array( 'message' => "{$added}件を登録したところで失敗しました。もう一度CSVを選ぶと、残りだけを登録できます。" ) );
+                }
+                $added++;
+            }
+        }
+        wp_send_json_success( array( 'rows' => $plan, 'added' => $added ) );
+    }
 
     public static function ajax_get_list() {
         TENREC_Ajax_Helper::verify( TENREC_Caps::cap( TENREC_Caps::VIEW ) );

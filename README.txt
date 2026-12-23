@@ -1,5 +1,5 @@
 === 点呼記録システム ===
-Version: 2.7.0
+Version: 2.8.0
 
 == 概要 ==
 日毎の点呼記録簿・リスト集計・日常点検表・マスタ（執行者／車両）を管理する WordPress 管理画面プラグイン。
@@ -28,6 +28,11 @@ v2.7.0 で、点呼記録簿Excel（日付シートが並ぶ月次ブック）�
   ・同じ人・同じ車番の行は1行（最大3運行）にまとめる。前の点呼より早い時刻は翌日とする
   ・点呼時間のない行は、初期状態では取り込まない（運転者名があるだけで、勤怠管理が出勤とみなすため）
   ・訂正履歴に、ファイル名・シート名・Excelの行番号を残す
+
+v2.8.0 で、執行者マスタのCSV一括登録を付けた。
+  ・見出し名で列を見分ける。点呼記録簿Excelの「執行者マスタ」シートをCSVで保存したものも、そのまま読める
+  ・ない行を追加するだけで、登録済みの行は変えない・消さない。読めない行は登録せず、理由を表示する
+  ・CSVは UTF-8 と Shift_JIS のどちらでもよい（車両・運転者マスタのCSVも同じ）
 
 == 更新時の注意 ==
 v2.1 以前の画面を開いたままだと保存できない（古い画面には保存エラーが表示されない）。
@@ -72,6 +77,7 @@ roll-call-record/
 │       └── admin.css
 ├── tests/frame-regression.php     ← 勤務枠の回帰テスト（php tests/frame-regression.php）
 ├── tests/import-regression.php    ← Excel取込の回帰テスト（php tests/import-regression.php）
+├── tests/exec-csv-regression.php  ← 執行者CSVの回帰テスト（php tests/exec-csv-regression.php）
 └── README.txt
 
 == 画面と権限 ==
@@ -94,7 +100,7 @@ roll-call-record/
   tenrec_import_preview（base, file, untimed）/ tenrec_import_run（同左＋days）
   tenrec_roster_select（ymd, hide, show）/ tenrec_roster_set_default（hide, show）/ tenrec_roster_set_aff_base（aff, base）
   tenrec_base_change（op, name）/ tenrec_exec_set_base（id, base）
-  tenrec_exec_save / tenrec_exec_delete
+  tenrec_exec_save / tenrec_exec_delete / tenrec_exec_bulk（items, commit。commit=1 で登録、なければ確認だけ）
   tenrec_vehicle_save / tenrec_vehicle_delete / tenrec_vehicle_bulk（CSV 取込）
   tenrec_lookup_employee（社員コード → 氏名・電話）
   tenrec_vehicle_type_add / tenrec_vehicle_type_delete
