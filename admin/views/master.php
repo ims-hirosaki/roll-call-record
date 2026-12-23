@@ -31,10 +31,10 @@
                 <div class="form-group"><label for="exec-name">名前</label><input type="text" id="exec-name" placeholder="例：山田 太郎"></div>
                 <div class="form-group">
                     <label for="exec-day">曜日区分</label>
-                    <select id="exec-day"><option>月～土</option><option>日曜日</option><option>全日</option></select>
+                    <select id="exec-day"><option>月曜日</option><option>火曜日</option><option>水曜日</option><option>木曜日</option><option>金曜日</option><option>土曜日</option><option>日曜日</option><option>全日</option></select>
                 </div>
-                <div class="form-group"><label for="exec-start">開始時刻</label><input type="time" id="exec-start"></div>
-                <div class="form-group"><label for="exec-end">終了時刻</label><input type="time" id="exec-end"></div>
+                <div class="form-group"><label for="exec-start">開始時刻</label><input type="text" id="exec-start" placeholder="例：17:00" maxlength="5"></div>
+                <div class="form-group"><label for="exec-end">終了時刻</label><input type="text" id="exec-end" placeholder="例：31:59" maxlength="5"></div>
                 <div class="form-group">
                     <label for="exec-base">拠点</label>
                     <select id="exec-base"><option value="">全拠点</option></select>
@@ -43,6 +43,7 @@
                     <button type="button" class="btn btn-primary" id="btn-add-exec">＋ 追加</button>
                 </div>
             </div>
+            <div class="alert alert-info">翌日の時刻は 24:00～47:59 で入力します（月曜日の 32:00 ＝ 火曜日の 8:00）。</div>
         </div>
         <p id="exec-note" class="vehicle-note" role="status"></p>
         <div id="exec-table"></div>

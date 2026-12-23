@@ -99,12 +99,14 @@ class TENREC_Exec {
                 $errors[] = '名前が長すぎます';
             }
             if ( null === $day ) {
-                $errors[] = '曜日区分は「月～土」「日曜日」「全日」のどれかにしてください';
+                $errors[] = '曜日区分は「月曜日」～「日曜日」か「全日」にしてください';
             }
             if ( null === $start || null === $end ) {
-                $errors[] = '時刻は 9:00 のように入力してください（0:00～23:59）';
+                $errors[] = '時刻は 9:00 のように入力してください（0:00～47:59。24:00 以降は翌日）';
             } elseif ( ( '' === $start ) !== ( '' === $end ) ) {
                 $errors[] = '開始時刻と終了時刻は、両方入れるか、両方空にしてください';
+            } elseif ( $end < $start && ( '全日' !== $day || $start >= '24:00' ) && ! isset( $known[ $key( compact( 'name', 'day', 'start', 'end' ) ) ] ) ) {
+                $errors[] = '終了時刻が開始時刻より前です。翌日まで続く場合は、翌日の 7:59 を 31:59 のように入力してください';
             }
             if ( '' !== $base && ! in_array( $base, $bases, true ) ) {
                 $errors[] = "拠点「{$base}」は登録がありません";
@@ -123,6 +125,10 @@ class TENREC_Exec {
             }
             $k     = $key( $row );
             $found = $known[ $k ] ?? array();
+            if ( '月～土' === $day && ! $found ) { // 以前の区分。登録済みの行だけ残す
+                $plan[] = $row + array( 'status' => 'error', 'note' => '「月～土」は使わなくなりました。月曜日から土曜日まで、曜日ごとの行に分けてください' );
+                continue;
+            }
             if ( $found && ( ! isset( $item['base'] ) || in_array( $base, $found, true ) ) ) {
                 $row['base'] = isset( $item['base'] ) ? $base : $found[0];
                 $plan[]      = $row + array( 'status' => 'same', 'note' => '' );
@@ -137,17 +143,20 @@ class TENREC_Exec {
 
     /** 曜日区分。「～」の文字の違い（Excel・Mac・半角）はそろえる。読めなければ null */
     private static function csv_day( $text ) {
-        $map = array( '月～土' => '月～土', '日曜日' => '日曜日', '日曜' => '日曜日', '日' => '日曜日', '全日' => '全日' );
-        return $map[ str_replace( array( "\u{301C}", '~' ), '～', TENREC_Employee::normalize_name( $text ) ) ] ?? null;
+        $text = str_replace( array( "\u{301C}", '~' ), '～', TENREC_Employee::normalize_name( $text ) );
+        if ( '月～土' === $text || '全日' === $text ) {
+            return $text;
+        }
+        return preg_match( '/^([月火水木金土日])(曜日?)?$/u', $text, $m ) ? $m[1] . '曜日' : null;
     }
 
-    /** 時刻を HH:MM にそろえる。空は空のまま、読めなければ null */
+    /** 時刻を HH:MM にそろえる（24:00～47:59 は翌日）。空は空のまま、読めなければ null */
     private static function csv_time( $text ) {
         $text = TENREC_Employee::normalize_name( mb_convert_kana( $text, 'as' ) );
         if ( '' === $text ) {
             return '';
         }
-        if ( ! preg_match( '/^(\d{1,2}):(\d{2})(?::\d{2})?$/', $text, $m ) || $m[1] > 23 || $m[2] > 59 ) {
+        if ( ! preg_match( '/^(\d{1,2}):(\d{2})(?::\d{2})?$/', $text, $m ) || $m[1] > 47 || $m[2] > 59 ) {
             return null;
         }
         return sprintf( '%02d:%02d', $m[1], $m[2] );
@@ -181,21 +190,20 @@ class TENREC_Exec {
 
     public static function ajax_save() {
         TENREC_Ajax_Helper::verify( TENREC_Caps::cap( TENREC_Caps::EDIT ) );
-        $data = array(
-            'name'  => TENREC_Ajax_Helper::text_param( 'name' ),
-            'day'   => TENREC_Ajax_Helper::text_param( 'day', '全日' ),
-            'start' => TENREC_Ajax_Helper::text_param( 'start' ),
-            'end'   => TENREC_Ajax_Helper::text_param( 'end' ),
-            'base'  => TENREC_Base::valid( TENREC_Ajax_Helper::text_param( 'base' ) ),
-        );
-        if ( '' === $data['name'] ) {
-            wp_send_json_error( array( 'message' => '名前を入力してください。' ) );
+        $item = array();
+        foreach ( array( 'name', 'day', 'start', 'end', 'base' ) as $field ) {
+            $item[ $field ] = TENREC_Ajax_Helper::text_param( $field );
         }
-        $id = self::insert( $data );
+        $row = self::plan_bulk( array( $item ), self::get_list(), TENREC_Base::active() )[0];
+        if ( 'new' !== $row['status'] ) {
+            wp_send_json_error( array( 'message' => 'same' === $row['status'] ? '同じ内容が登録済みです。' : $row['note'] ) );
+        }
+        $id = self::insert( $row );
         if ( ! $id ) {
             wp_send_json_error( array( 'message' => '追加に失敗しました。' ) );
         }
-        wp_send_json_success( array( 'id' => $id ) );
+        unset( $row['status'], $row['note'] );
+        wp_send_json_success( array( 'id' => $id ) + $row );
     }
 
     /** 担当する拠点を変える（空 = 全拠点） */

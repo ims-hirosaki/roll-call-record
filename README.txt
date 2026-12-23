@@ -1,5 +1,5 @@
 === 点呼記録システム ===
-Version: 2.8.0
+Version: 2.9.0
 
 == 概要 ==
 日毎の点呼記録簿・リスト集計・日常点検表・マスタ（執行者／車両）を管理する WordPress 管理画面プラグイン。
@@ -33,6 +33,11 @@ v2.8.0 で、執行者マスタのCSV一括登録を付けた。
   ・見出し名で列を見分ける。点呼記録簿Excelの「執行者マスタ」シートをCSVで保存したものも、そのまま読める
   ・ない行を追加するだけで、登録済みの行は変えない・消さない。読めない行は登録せず、理由を表示する
   ・CSVは UTF-8 と Shift_JIS のどちらでもよい（車両・運転者マスタのCSVも同じ）
+
+v2.9.0 で、執行者マスタを曜日ごと・47:59 までの時刻で登録する形にした。
+  ・24:00～47:59 は、その曜日の翌日の 0:00～23:59。翌日の点呼は、稼働日の曜日の24時以降の行を先に探し、なければ実際の曜日の行を探す
+  ・拠点を決めた行を全拠点の行より、曜日を決めた行を「月～土」「全日」の行より優先する
+  ・「月～土」は新しく登録できない。登録済みの行は、削除するまでそのまま使う
 
 == 更新時の注意 ==
 v2.1 以前の画面を開いたままだと保存できない（古い画面には保存エラーが表示されない）。
@@ -77,6 +82,7 @@ roll-call-record/
 │       └── admin.css
 ├── tests/frame-regression.php     ← 勤務枠の回帰テスト（php tests/frame-regression.php）
 ├── tests/import-regression.php    ← Excel取込の回帰テスト（php tests/import-regression.php）
+├── tests/exec-pick-regression.js   ← 執行者の自動入力の回帰テスト（node tests/exec-pick-regression.js）
 ├── tests/exec-csv-regression.php  ← 執行者CSVの回帰テスト（php tests/exec-csv-regression.php）
 └── README.txt
 
