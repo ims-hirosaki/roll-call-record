@@ -33,7 +33,7 @@
     fd.append('nonce', D.nonce || '');
     Object.entries(params || {}).forEach(([k, v]) => {
       if (v === null || v === undefined) v = '';
-      fd.append(k, typeof v === 'object' ? JSON.stringify(v) : String(v));
+      fd.append(k, v instanceof Blob ? v : typeof v === 'object' ? JSON.stringify(v) : String(v));
     });
 
     let res, json;
@@ -1181,7 +1181,7 @@
   }
 
   // ── 訂正履歴 ──
-  const ACTION_LABELS = { row_add: '行を追加', row_update: '変更', row_delete: '行を削除', day_clear: 'クリア', day_copy: '前日コピー', staff_update: '執行者を変更', restore: '復元' };
+  const ACTION_LABELS = { row_add: '行を追加', row_update: '変更', row_delete: '行を削除', day_clear: 'クリア', day_copy: '前日コピー', day_import: 'Excel取込', staff_update: '執行者を変更', restore: '復元' };
 
   function historyDetail(h) {
     if (h.action === 'row_add' || h.action === 'row_update' || h.action === 'staff_update') {
@@ -1191,7 +1191,9 @@
     const src = h.action === 'row_delete' || h.action === 'day_clear' ? h.before : h.after;
     const rows = ((src && src.entries) || []).filter(e => !isBlank(e));
     const names = rows.map(e => esc(e.driver || e.car || '運転者なし'));
-    return `${rows.length}行${names.length ? '：' + names.join('、') : ''}`;
+    const filled = Object.values((h.after && h.after.filled) || {});
+    return `${rows.length}行${names.length ? '：' + names.join('、') : ''}`
+      + (filled.length ? `<br>空欄を補完：${filled.map(x => `${esc(x.driver)}（${Object.keys(x.values).filter(f => f !== 'empId' && !/Kakunin$/.test(f)).map(f => esc(fieldLabel(f))).join('、')}）`).join('、')}` : '');
   }
 
   async function openHistory(ymd) {
@@ -1230,6 +1232,114 @@
     bg.addEventListener('keydown', ev => { if (ev.key === 'Escape') bg.remove(); });
     document.querySelector('.tenrec-wrap').appendChild(bg);
     bg.querySelector('[data-close]').focus();
+  }
+
+  // ── Excel 取込 ──
+  let importDays = [];
+
+  function resetImport(open) {
+    importDays = [];
+    document.getElementById('import-panel').hidden = !open;
+    document.getElementById('import-file').value = '';
+    document.getElementById('import-result').innerHTML = '';
+  }
+
+  function importParams() {
+    return {
+      base: currentBase, file: document.getElementById('import-file').files[0],
+      untimed: document.getElementById('import-untimed').checked ? '1' : '0'
+    };
+  }
+
+  async function previewImport() {
+    const params = importParams();
+    if (!params.file || !whenSaved()) return;
+    const box = document.getElementById('import-result');
+    box.innerHTML = '';
+    showLoading(true);
+    try {
+      importDays = await ajax('tenrec_import_preview', params);
+      renderImportPreview();
+    } catch (e) {
+      box.innerHTML = `<div class="alert alert-warn">読み取れませんでした。${esc(e.message)}</div>`;
+    }
+    showLoading(false);
+  }
+
+  function renderImportPreview() {
+    const fold = (title, lines, cls) => lines.length ? `<details class="${cls || ''}"><summary>${title}</summary>${lines.map(esc).join('<br>')}</details>` : '';
+    const rows = importDays.map((d, i) => {
+      const n = d.added.length + d.filled.length;
+      const future = d.ymd > D.today;
+      return `<tr>
+        <td><input type="checkbox" data-import-day="${i}" aria-label="${esc(formatDateJa(d.ymd))}を取り込む" ${n && !future ? 'checked' : ''} ${n ? '' : 'disabled'}></td>
+        <td class="nowrap">${esc(formatDateJa(d.ymd))}${future && n ? '<br><span class="badge badge-red">未来の日付</span>' : ''}</td>
+        <td class="import-detail">
+          ${fold(`追加する行：${d.added.length}行`, d.added)}
+          ${fold(`空欄を補う行：${d.filled.length}行`, d.filled.map(f => `${f.driver}：` + Object.entries(f.values).filter(([k]) => k !== 'empId' && !/Kakunin$/.test(k)).map(([k, v]) => `${fieldLabel(k)}＝${fieldText(k, v)}`).join('、')))}
+          ${d.same ? `<div>登録済みと同じ：${Number(d.same)}行</div>` : ''}
+          ${fold(`点呼時間がないため除外：${d.skipped.length}行`, d.skipped)}
+        </td>
+        <td class="import-detail">
+          ${fold(`登録済みと違う値：${d.diffs.length}件（登録済みを残します）`, d.diffs.map(x => `${x.driver}：${fieldLabel(x.field)}　登録済み「${fieldText(x.field, x.now)}」／Excel「${fieldText(x.field, x.excel)}」`), 'is-warn')}
+          ${d.warnings.map(w => `<div class="is-warn">⚠ ${esc(w)}</div>`).join('')}
+        </td></tr>`;
+    });
+    document.getElementById('import-result').innerHTML = `<div class="tbl-wrap"><table><thead><tr>
+      <th><input type="checkbox" id="import-all" aria-label="すべて選択"></th><th>日付</th><th>取り込む内容</th><th>確認してください</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>
+      <div class="form-actions import-option"><button type="button" class="btn btn-primary" id="btn-import-run"></button></div>`;
+    updateImportButton();
+  }
+
+  function pickedImportDays() {
+    return [...document.querySelectorAll('[data-import-day]:checked')].map(el => importDays[el.dataset.importDay].ymd);
+  }
+  function updateImportButton() {
+    const btn = document.getElementById('btn-import-run');
+    if (!btn) return;
+    const n = pickedImportDays().length;
+    btn.textContent = `💾 選んだ${n}日分を「${currentBase}」に登録`;
+    btn.disabled = !n;
+  }
+
+  async function runImport() {
+    const days = pickedImportDays();
+    if (!days.length || !whenSaved()) return;
+    const r = await dialog({
+      title: 'Excel取込', message: `${days.length}日分を「${currentBase}」の記録として登録します。`,
+      buttons: [['', 'キャンセル', 'btn-secondary'], ['ok', '登録', 'btn-primary']]
+    });
+    if (!r.value) return;
+    showLoading(true);
+    let html;
+    try {
+      const res = await ajax('tenrec_import_run', Object.assign(importParams(), { days }));
+      html = (res.saved.length ? `<div class="alert alert-success">✅ ${res.saved.length}日分を登録しました。</div>` : '')
+        + (res.failed.length ? `<div class="alert alert-warn">登録できなかった日があります。<br>${res.failed.map(f => esc(`${formatDateJa(f.ymd)}：${f.message}`)).join('<br>')}</div>` : '');
+      for (const ym of new Set(res.saved.map(d => d.slice(0, 6)))) await loadMonthData(ym);
+      if (res.saved.length) await showDay(res.saved.includes(currentDate) ? currentDate : res.saved[0]);
+      resetImport(true);
+    } catch (e) {
+      html = `<div class="alert alert-warn">登録の途中で失敗しました。もう一度ファイルを選び、残りを確認してください。${esc(e.message)}</div>`;
+    }
+    document.getElementById('import-result').innerHTML = html;
+    showLoading(false);
+  }
+
+  function initImport() {
+    const panel = document.getElementById('import-panel');
+    if (!panel) return;
+    document.getElementById('btn-import-open').addEventListener('click', () => resetImport(true));
+    document.getElementById('btn-import-close').addEventListener('click', () => resetImport(false));
+    const file = document.getElementById('import-file');
+    file.addEventListener('click', () => { file.value = ''; }); // 直した同じファイルを選び直せるように
+    file.addEventListener('change', previewImport);
+    document.getElementById('import-untimed').addEventListener('change', previewImport);
+    document.getElementById('import-result').addEventListener('change', ev => {
+      if (ev.target.id === 'import-all') panel.querySelectorAll('[data-import-day]:not(:disabled)').forEach(el => { el.checked = ev.target.checked; });
+      updateImportButton();
+    });
+    document.getElementById('import-result').addEventListener('click', ev => { if (ev.target.id === 'btn-import-run') runImport(); });
   }
 
   // ── 執行者の自動補完 ──
@@ -1512,6 +1622,7 @@ window.onload = function() {
     document.getElementById('btn-print-month-cancel').addEventListener('click', closePrintMonthModal);
     document.getElementById('btn-print-month').addEventListener('click', printMonth);
     document.getElementById('save-status').addEventListener('click', onStatusClick);
+    initImport();
     try {
       const mode = localStorage.getItem('tenrec_print_mode');
       if (NOTE3[mode]) document.getElementById('print-mode').value = mode;

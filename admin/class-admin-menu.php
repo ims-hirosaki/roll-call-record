@@ -34,6 +34,8 @@ class TENREC_Admin_Menu {
             'tenrec_daily_restore'        => array( 'TENREC_Daily', 'ajax_restore' ),
             'tenrec_daily_history'        => array( 'TENREC_History', 'ajax_get_day' ),
             'tenrec_daily_check'          => array( 'TENREC_Frame', 'ajax_check' ),
+            'tenrec_import_preview'       => array( 'TENREC_Excel_Import', 'ajax_preview' ),
+            'tenrec_import_run'           => array( 'TENREC_Excel_Import', 'ajax_run' ),
             'tenrec_employee_get_list'    => array( 'TENREC_Employee', 'ajax_get_list' ),
             'tenrec_roster_get'           => array( 'TENREC_Roster', 'ajax_get' ),
             'tenrec_roster_select'        => array( 'TENREC_Roster', 'ajax_select' ),
