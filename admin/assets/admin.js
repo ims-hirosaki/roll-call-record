@@ -1029,7 +1029,7 @@
       if (next[p + 'Method'] !== undefined) next[p + 'Kakunin'] = next[p + 'Method'] ? '〇' : '';
       // 点呼時間 → 執行者を自動補完（執行者が空のときだけ）
       if (next[p + 'Time'] && !entry[p + 'Exec']) {
-        const exec = resolveExec(shiftYmd(ymd, Number(next[p + 'Day']) || 0), next[p + 'Time']);
+        const exec = resolveExec(ymd, Number(next[p + 'Day']) || 0, next[p + 'Time']);
         if (exec) next[p + 'Exec'] = exec;
       }
     });
@@ -1343,19 +1343,29 @@
   }
 
   // ── 執行者の自動補完 ──
-  function resolveExec(ymd, timeStr) {
-    const isSunday = ymdToDate(ymd).getDay() === 0;
+  /**
+   * 稼働日 ymd の day 日後・timeStr の執行者を選ぶ。
+   * マスタの 24:00～47:59 は、その曜日の翌日の 0:00～23:59。翌日以降の点呼は、稼働日の曜日の 24時以降の行を先に探し、
+   * なければ実際の曜日の行を探す。拠点を決めた行を全拠点の行より、曜日を決めた行を「月～土」「全日」より優先する。
+   */
+  function resolveExec(ymd, day, timeStr) {
     const toMin = t => { if (!t) return null; const [h, m] = t.split(':').map(Number); return h * 60 + m; };
     const tMin = toMin(timeStr);
-    for (const exec of execMaster) {
-      if (exec.day === '月～土' && isSunday) continue;
-      if (exec.day === '日曜日' && !isSunday) continue;
-      if (exec.start && exec.end && tMin !== null) {
-        const sMin = toMin(exec.start), eMin = toMin(exec.end);
-        if (eMin >= sMin) { if (tMin < sMin || tMin > eMin) continue; }
-        else { if (tMin < sMin && tMin > eMin) continue; } // 日をまたぐ時間帯
+    const rank = e => (e.base ? 2 : 0) + (e.day === '月～土' || e.day === '全日' ? 0 : 1);
+    const matches = (e, back) => { // back 日前の曜日の行として調べる
+      const week = ymdToDate(shiftYmd(ymd, day - back)).getDay();
+      if (e.day === '月～土' ? week === 0 : e.day !== '全日' && e.day !== '日月火水木金土'[week] + '曜日') return false;
+      if (!e.start || !e.end || tMin === null) return back === 0;
+      const t = tMin + back * 1440, s = toMin(e.start), n = toMin(e.end);
+      if (back && n < 1440) return false;
+      return n >= s ? t >= s && t <= n : t >= s || t <= n; // 終了が前なら日をまたぐ時間帯（以前の登録）
+    };
+    for (let r = 3; r >= 0; r--) {
+      const list = execMaster.filter(e => rank(e) === r);
+      for (let back = day; back >= 0; back--) {
+        const hit = list.find(e => matches(e, back));
+        if (hit) return hit.name;
       }
-      return exec.name;
     }
     return '';
   }
@@ -1365,7 +1375,7 @@
       const values = {};
       PFXS.forEach(p => {
         if (val(e, p + 'Exec') || !val(e, p + 'Time')) return;
-        const exec = resolveExec(shiftYmd(ymd, Number(val(e, p + 'Day')) || 0), e[p + 'Time']);
+        const exec = resolveExec(ymd, Number(val(e, p + 'Day')) || 0, e[p + 'Time']);
         if (exec) values[p + 'Exec'] = exec;
       });
       if (Object.keys(values).length) updateEntry(ymd, e.rid, values);
@@ -2091,8 +2101,8 @@ window.onload = function() {
     const data = { name, day: $('exec-day').value, start: $('exec-start').value, end: $('exec-end').value, base: $('exec-base').value };
     try {
       const res = await ajax('tenrec_exec_save', data);
-      execMaster.push(Object.assign({ id: res.id }, data));
-      $('exec-name').value = '';
+      execMaster.push(res);
+      ['exec-name', 'exec-start', 'exec-end'].forEach(id => { $(id).value = ''; });
       renderMasterTables();
     } catch (e) { alert('追加に失敗しました: ' + e.message); }
   }
@@ -2177,7 +2187,7 @@ window.onload = function() {
   const EXEC_CSV_HEAD = '執行者,曜日区分,開始時刻,終了時刻,拠点\n';
 
   function downloadExecCSVTemplate() {
-    downloadCSV(EXEC_CSV_HEAD + '山田 太郎,月～土,09:00,16:59,\n', '執行者マスタ_テンプレート.csv');
+    downloadCSV(EXEC_CSV_HEAD + '山田 太郎,月曜日,8:00,16:59,\n鈴木 花子,月曜日,17:00,31:59,\n', '執行者マスタ_テンプレート.csv');
   }
 
   function exportExecCSV() {
