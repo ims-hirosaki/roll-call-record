@@ -13,6 +13,18 @@
 
     <!-- 執行者マスタ -->
     <div class="tab-content active" id="tab-exec">
+        <div class="card card-csv">
+            <div class="card-title card-title-csv">📥 CSV一括登録</div>
+            <div class="csv-actions">
+                <div class="alert alert-info">1行目の見出し（執行者・曜日区分・開始時刻・終了時刻・拠点）で列を見分けます。登録済みの行は変わりません。</div>
+                <div class="csv-buttons">
+                    <label class="btn btn-primary btn-file">📂 CSVファイルを選択<input type="file" id="exec-csv-input" accept=".csv"></label>
+                    <button type="button" class="btn btn-secondary" id="btn-exec-csv-template">⬇ テンプレートDL</button>
+                    <button type="button" class="btn btn-secondary" id="btn-exec-csv-export">💾 現在のデータをCSV出力</button>
+                </div>
+            </div>
+            <div id="exec-csv-preview" role="status"></div>
+        </div>
         <div class="card">
             <div class="card-title">👤 執行者（点呼執行者）マスタ</div>
             <div class="form-row">

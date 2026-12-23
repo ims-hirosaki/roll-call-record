@@ -2105,6 +2105,86 @@ window.onload = function() {
     } catch (e) { alert('削除に失敗しました'); }
   }
 
+  // ── 執行者 CSV ──
+  const EXEC_CSV_COLS = { name: ['執行者', '名前', '氏名'], day: ['曜日区分'], start: ['開始時刻', '開始'], end: ['終了時刻', '終了'], base: ['拠点'] };
+  let execCsvItems = [];
+
+  function clearExecCSV(html) {
+    $('exec-csv-preview').innerHTML = html || '';
+    execCsvItems = [];
+  }
+
+  async function handleExecCSV(input) {
+    const file = input.files[0];
+    if (!file) return;
+    clearExecCSV();
+    const warn = text => clearExecCSV(`<div class="alert alert-warn">${esc(text)}</div>`);
+    showLoading(true);
+    try {
+      const rows = parseCSV(await readCSVText(file)).filter(r => r.some(c => c));
+      const head = (rows[0] || []).map(h => h.replace(/\s/g, ''));
+      const cols = {};
+      Object.keys(EXEC_CSV_COLS).forEach(k => { cols[k] = head.findIndex(h => EXEC_CSV_COLS[k].includes(h)); });
+      const lost = ['name', 'day', 'start', 'end'].filter(k => cols[k] < 0).map(k => EXEC_CSV_COLS[k][0]);
+      if (lost.length) { warn(`1行目に見出しが見つかりません：${lost.join('、')}`); return; }
+      if (rows.length < 2) { warn('データ行が見つかりません。'); return; }
+      const items = rows.slice(1).map(r => {
+        const item = {};
+        Object.keys(cols).forEach(k => { if (cols[k] >= 0) item[k] = r[cols[k]] || ''; });
+        return item;
+      });
+      const res = await ajax('tenrec_exec_bulk', { items });
+      execCsvItems = items;
+      paintExecCSV(res.rows);
+    } catch (e) {
+      warn('読み込めませんでした: ' + e.message);
+    } finally {
+      input.value = ''; // 直した同じファイルを選び直せるように
+      showLoading(false);
+    }
+  }
+
+  function paintExecCSV(rows) {
+    const n = st => rows.filter(r => r.status === st).length;
+    const BADGE = { new: ['badge-green', '新規'], same: ['badge-gray', '登録済み'], error: ['badge-red', '登録しません'] };
+    $('exec-csv-preview').innerHTML = `<div class="csv-preview-head">
+      <span class="csv-preview-count">新規 ${n('new')}件、登録済み ${n('same')}件、登録できない行 ${n('error')}件</span>
+      <div class="csv-buttons">
+        <button type="button" class="btn btn-secondary btn-sm" data-exec-csv="cancel">✕ キャンセル</button>
+        <button type="button" class="btn btn-primary btn-sm" data-exec-csv="commit" ${n('new') ? '' : 'disabled'}>💾 ${n('new')}件を登録</button>
+      </div></div>
+      <div class="tbl-wrap"><table><thead><tr><th>名前</th><th>曜日区分</th><th>開始</th><th>終了</th><th>拠点</th><th>状態</th></tr></thead><tbody>
+      ${rows.map(r => `<tr><td>${esc(r.name || '—')}</td><td>${esc(r.day || '—')}</td><td class="td-mono">${esc(r.start || '—')}</td><td class="td-mono">${esc(r.end || '—')}</td>
+        <td>${esc(r.base || '全拠点')}</td><td><span class="badge ${BADGE[r.status][0]}">${BADGE[r.status][1]}</span>${r.note ? `<br><small>${esc(r.note)}</small>` : ''}</td></tr>`).join('')}
+      </tbody></table></div>`;
+  }
+
+  async function commitExecCSV() {
+    showLoading(true);
+    try {
+      const res = await ajax('tenrec_exec_bulk', { items: execCsvItems, commit: '1' });
+      clearExecCSV(`<div class="alert alert-success">✅ 登録完了：新規 ${Number(res.added)}件</div>`);
+    } catch (e) {
+      clearExecCSV(`<div class="alert alert-warn">登録に失敗しました: ${esc(e.message)}</div>`);
+    }
+    try {
+      execMaster = await ajax('tenrec_exec_get_list');
+      renderMasterTables();
+    } catch (e) { alert('一覧を読み直せませんでした。ページを再読み込みしてください。'); }
+    showLoading(false);
+  }
+
+  const EXEC_CSV_HEAD = '執行者,曜日区分,開始時刻,終了時刻,拠点\n';
+
+  function downloadExecCSVTemplate() {
+    downloadCSV(EXEC_CSV_HEAD + '山田 太郎,月～土,09:00,16:59,\n', '執行者マスタ_テンプレート.csv');
+  }
+
+  function exportExecCSV() {
+    downloadCSV(EXEC_CSV_HEAD + execMaster.map(e => [e.name, e.day, e.start, e.end, e.base]
+      .map(x => `"${String(x || '').replace(/"/g, '""')}"`).join(',')).join('\n'), `執行者マスタ_${D.today}.csv`);
+  }
+
   // ── 車両 ──
   async function saveVehicle() {
     const bureau = $('veh-bureau').value.trim();
@@ -2228,6 +2308,12 @@ window.onload = function() {
     });
   }
 
+  /** CSV を読む。Excel の「CSV（コンマ区切り）」は Shift_JIS なので、UTF-8 で読めなければ切り替える */
+  async function readCSVText(file) {
+    const buf = await file.arrayBuffer();
+    try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch (e) { return new TextDecoder('shift_jis').decode(buf); }
+  }
+
   function clearCSVPreview() {
     $('csv-preview').innerHTML = '';
     $('csv-file-input').value = '';
@@ -2237,9 +2323,8 @@ window.onload = function() {
   function handleVehicleCSV(input) {
     const file = input.files[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = e => {
-      const rows = parseCSV(e.target.result);
+    readCSVText(file).then(text => {
+      const rows = parseCSV(text);
       if (rows.length < 2) { $('csv-preview').innerHTML = '<div class="alert alert-warn">データ行が見つかりません。</div>'; return; }
       const hasBase = rows[0].length > 8; // 拠点の列がない以前の CSV では、登録済みの拠点を変えない
       const preview = rows.slice(1).map((r, i) => Object.assign({
@@ -2270,8 +2355,7 @@ window.onload = function() {
       });
       html += '</tbody></table></div>';
       $('csv-preview').innerHTML = html;
-    };
-    reader.readAsText(file, 'UTF-8');
+    }).catch(e => alert('CSVを読み込めませんでした: ' + e.message));
   }
 
   async function commitVehicleCSV() {
@@ -2312,6 +2396,13 @@ window.onload = function() {
       btn.addEventListener('click', () => showTab(btn.dataset.tab, btn));
     });
     $('btn-add-exec').addEventListener('click', addExec);
+    $('exec-csv-input').addEventListener('change', function () { handleExecCSV(this); });
+    $('btn-exec-csv-template').addEventListener('click', downloadExecCSVTemplate);
+    $('btn-exec-csv-export').addEventListener('click', exportExecCSV);
+    $('exec-csv-preview').addEventListener('click', ev => {
+      if (ev.target.dataset.execCsv === 'cancel') clearExecCSV();
+      if (ev.target.dataset.execCsv === 'commit') commitExecCSV();
+    });
     $('veh-save-btn').addEventListener('click', saveVehicle);
     $('veh-cancel-btn').addEventListener('click', cancelVehicleEdit);
     $('veh-employee-code').addEventListener('blur', () => lookupEmployee('employee_code'));

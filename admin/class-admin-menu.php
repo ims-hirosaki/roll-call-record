@@ -46,6 +46,7 @@ class TENREC_Admin_Menu {
             'tenrec_exec_get_list'        => array( 'TENREC_Exec', 'ajax_get_list' ),
             'tenrec_exec_save'            => array( 'TENREC_Exec', 'ajax_save' ),
             'tenrec_exec_delete'          => array( 'TENREC_Exec', 'ajax_delete' ),
+            'tenrec_exec_bulk'            => array( 'TENREC_Exec', 'ajax_bulk' ),
             'tenrec_vehicle_get_list'     => array( 'TENREC_Vehicle', 'ajax_get_list' ),
             'tenrec_vehicle_save'         => array( 'TENREC_Vehicle', 'ajax_save' ),
             'tenrec_vehicle_delete'       => array( 'TENREC_Vehicle', 'ajax_delete' ),
