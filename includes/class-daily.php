@@ -457,6 +457,114 @@ class TENREC_Daily {
         } );
     }
 
+    /**
+     * Excel から読んだ行を、登録済みの行と突き合わせる。登録済みの値は変えず、空欄だけを補う。
+     *
+     * @return array [ add => 追加する行の添字, fill => [ rid => [ driver, values ] ], diffs => [ [ driver, field, now, excel ] ], same => 変更のない行数 ]
+     */
+    public static function plan_import( $current, $incoming ) {
+        // 社員が分かる行は人で、分からない行は氏名（なければ車番）で比べる
+        $who = function ( $e ) {
+            if ( ! empty( $e['empId'] ) ) {
+                return 'e' . (int) $e['empId'];
+            }
+            $hit = TENREC_Employee::match_name( $e['driver'] ?? '' );
+            return 1 === count( $hit ) ? 'e' . $hit[0]['id'] : 'n' . ( TENREC_Employee::normalize_name( $e['driver'] ?? '' ) ?: ( $e['car'] ?? '' ) );
+        };
+        $plan = array( 'add' => array(), 'fill' => array(), 'diffs' => array(), 'same' => 0 );
+        $used = array();
+
+        foreach ( $incoming as $i => $new ) {
+            $rows = array_values( array_filter( $current, function ( $e ) use ( $who, $new ) {
+                return ! self::is_blank( $e ) && $who( $e ) === $who( $new );
+            } ) );
+            if ( ! $rows ) {
+                $plan['add'][] = $i;
+                continue;
+            }
+            $free = array_values( array_filter( $rows, function ( $e ) use ( $used, $new ) {
+                return ! isset( $used[ $e['rid'] ] ) && in_array( $e['car'] ?? '', array( '', $new['car'] ), true ) && in_array( $e['base'] ?? '', array( '', $new['base'] ), true );
+            } ) );
+            if ( ! $free ) {
+                $plan['diffs'][] = array( 'driver' => $new['driver'], 'field' => 'car', 'now' => implode( '・', array_column( $rows, 'car' ) ), 'excel' => $new['car'] );
+                continue;
+            }
+            $row                 = $free[0];
+            $used[ $row['rid'] ] = true;
+            $values              = array();
+            $differs             = false;
+            $time_differs        = false;
+            $defaults            = self::empty_entry();
+            foreach ( $new as $f => $v ) {
+                $now = isset( $row[ $f ] ) ? (string) $row[ $f ] : '';
+                if ( $now === $v || '' === $v || in_array( $f, array( 'driver', 'empCode' ), true ) ) {
+                    continue;
+                }
+                if ( preg_match( '/^(g[1-7])(Alco|AlcoVal|Day)$/', $f, $m ) ) {
+                    // 初期値のままか入力した値かは、点呼が入っているかで見分ける。実施日は、その時刻のものだけを使う
+                    $empty = 'Day' === $m[2]
+                        ? '' === $now && in_array( (string) ( $row[ $m[1] . 'Time' ] ?? '' ), array( '', $new[ $m[1] . 'Time' ] ), true )
+                        : '' === (string) ( $row[ $m[1] . 'Method' ] ?? '' ) && '' === (string) ( $row[ $m[1] . 'Time' ] ?? '' ) && in_array( $now, array( '', $defaults[ $f ] ), true );
+                } else {
+                    $empty = '' === $now;
+                }
+                if ( $empty ) {
+                    $values[ $f ] = $v;
+                } else {
+                    $plan['diffs'][] = array( 'driver' => $new['driver'], 'field' => $f, 'now' => $now, 'excel' => $v );
+                    $differs         = true;
+                    $time_differs    = $time_differs || (bool) preg_match( '/(Time|Day)$/', $f );
+                }
+            }
+            // 実施日（翌日など）はほかの時刻から決めているため、時刻が違う行を一部だけ補うと誤った勤務になる
+            if ( $values && ! $time_differs ) {
+                if ( isset( $values['empId'] ) ) {
+                    $values['driver']  = $new['driver'];
+                    $values['empCode'] = $new['empCode'];
+                }
+                $plan['fill'][ $row['rid'] ] = array( 'driver' => $new['driver'], 'values' => $values );
+            } elseif ( ! $differs ) {
+                $plan['same']++;
+            }
+        }
+        return $plan;
+    }
+
+    /**
+     * Excel から読んだ1日分を取り込む。登録済みの値は変えない。
+     *
+     * @param array $data TENREC_Excel_Import::parse() の1日分
+     */
+    public static function import_day( $ymd, $base, $data, $file ) {
+        return self::mutate( $ymd, 'Excel取込：' . $file, function ( $day ) use ( $ymd, $base, $data ) {
+            $plan    = self::plan_import( $day['entries'], $data['entries'] );
+            $added   = array();
+            $sources = array(); // [ rid => Excel の行番号 ]
+            foreach ( $plan['add'] as $i ) {
+                $e   = $data['entries'][ $i ];
+                $rid = 'e' . $e['empId']; // 社員一覧から入力した行と同じ識別子にし、同時に入力されても1行にまとまるようにする
+                if ( '' === $e['empId'] || self::find_row( $day['entries'], $rid ) >= 0 ) {
+                    $rid = 'r' . str_replace( '-', '', wp_generate_uuid4() );
+                }
+                $e                = self::stamp( array( 'rid' => $rid ) + $e );
+                $added[]          = $e;
+                $day['entries'][] = $e;
+                $sources[ $rid ]  = $data['sources'][ $i ];
+            }
+            foreach ( $plan['fill'] as $rid => $fill ) {
+                $i                    = self::find_row( $day['entries'], (string) $rid );
+                $day['entries'][ $i ] = self::stamp( array_merge( $day['entries'][ $i ], $fill['values'] ) );
+            }
+            // 点呼が1件もない日（予定だけのシート）には、執行者も入れない
+            $staff = $data['entries'] ? self::fill_staff( $day, $base, $data['staff'] ) : array();
+            if ( ! $added && ! $plan['fill'] && ! $staff ) {
+                return array( 'day' => $day, 'log' => array() );
+            }
+            $after = array( 'entries' => $added, 'filled' => $plan['fill'], 'staff' => $staff, 'base' => $base, 'sheet' => $ymd, 'sources' => $sources );
+            return array( 'day' => $day, 'log' => array( array( '', 'day_import', array(), $after ) ) );
+        } );
+    }
+
     /** その拠点の点呼執行者のうち、空欄のところだけを埋める。埋めた項目を返す */
     private static function fill_staff( &$day, $base, $values ) {
         $staff  = self::staff_of( $day, $base );
@@ -526,7 +634,7 @@ class TENREC_Daily {
     }
 
     /** 操作する拠点。拠点の指定がない古い画面からの操作は断る */
-    private static function base_param() {
+    public static function base_param() {
         $base = TENREC_Ajax_Helper::text_param( 'base' );
         if ( ! in_array( $base, TENREC_Base::active(), true ) ) {
             wp_send_json_error( array( 'code' => 'base', 'message' => '拠点を選んでから操作してください。画面が古い場合は、再読み込みしてください。' ) );

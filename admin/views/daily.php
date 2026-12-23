@@ -41,10 +41,26 @@ $tenrec_readonly = '' === TENREC_Base::valid( $tenrec_base );
                     <option value="actual">実施日の表に印刷</option>
                 </select>
             </label>
+            <?php if ( TENREC_Caps::can( TENREC_Caps::EDIT ) && ! $tenrec_readonly ) : ?>
+                <button type="button" class="btn btn-secondary" id="btn-import-open">📥 Excel取込</button>
+            <?php endif; ?>
             <button type="button" class="btn btn-secondary" id="btn-print-daily">🖨️ 日次印刷</button>
             <button type="button" class="btn btn-secondary" id="btn-print-month-open">📄 月次印刷</button>
         </div>
     </div>
+
+    <?php if ( TENREC_Caps::can( TENREC_Caps::EDIT ) && ! $tenrec_readonly ) : ?>
+    <div class="card card-csv" id="import-panel" hidden>
+        <div class="card-title card-title-csv">📥 点呼記録簿Excelの取込（<?php echo esc_html( $tenrec_base ); ?>）</div>
+        <div class="alert alert-info">すべての行を「<?php echo esc_html( $tenrec_base ); ?>」の記録として取り込みます。登録済みの値は変えず、ない行の追加と空欄の補完だけを行います。「登録」を押すまで保存しません。</div>
+        <div class="csv-buttons">
+            <label class="btn btn-primary btn-file">📂 Excelファイルを選択<input type="file" id="import-file" accept=".xlsx,.xlsm"></label>
+            <button type="button" class="btn btn-secondary" id="btn-import-close">閉じる</button>
+        </div>
+        <label class="import-option"><input type="checkbox" id="import-untimed"> 点呼時間がない行（予定など）も取り込む ※現行の勤怠管理では、取り込んだ日が「出勤」になります</label>
+        <div id="import-result"></div>
+    </div>
+    <?php endif; ?>
 
     <div id="save-status" class="save-status" role="status" aria-live="polite"<?php echo TENREC_Caps::can( TENREC_Caps::EDIT ) ? '' : ' hidden'; ?>></div>
     <div id="daily-notice" class="alert alert-warn" role="alert" style="display:none"></div>

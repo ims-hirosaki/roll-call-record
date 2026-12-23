@@ -1,5 +1,5 @@
 === 点呼記録システム ===
-Version: 2.6.0
+Version: 2.7.0
 
 == 概要 ==
 日毎の点呼記録簿・リスト集計・日常点検表・マスタ（執行者／車両）を管理する WordPress 管理画面プラグイン。
@@ -21,6 +21,13 @@ v2.6.0 で、拠点を選んでから入力する形にした。
   ・点呼執行者は拠点ごとに wp_tenrec_daily.staff へ保存する。以前の列（supervisor など）は過去の記録として残し、書き換えない
   ・執行者マスタ・車両マスタに拠点を持たせた（空 = 全拠点、車両は乗務員の所属で決まる）
   ・拠点はマスタ管理で追加・廃止できる（option: tenrec_bases / tenrec_bases_retired）。点呼記録に拠点名が入っているため、名前は変えられない
+
+v2.7.0 で、点呼記録簿Excel（日付シートが並ぶ月次ブック）の取込を付けた（要件 RC-10）。
+  ・拠点を開いて「Excel取込」からファイルを選ぶ。登録済みとの差分を確認し、選んだ日だけを登録する
+  ・登録済みの値は変えない（ない行の追加と、空欄の補完だけ）。同じファイルを何度取り込んでもよい
+  ・同じ人・同じ車番の行は1行（最大3運行）にまとめる。前の点呼より早い時刻は翌日とする
+  ・点呼時間のない行は、初期状態では取り込まない（運転者名があるだけで、勤怠管理が出勤とみなすため）
+  ・訂正履歴に、ファイル名・シート名・Excelの行番号を残す
 
 == 更新時の注意 ==
 v2.1 以前の画面を開いたままだと保存できない（古い画面には保存エラーが表示されない）。
@@ -49,6 +56,8 @@ roll-call-record/
 │   ├── class-exec.php             ← 執行者マスタ（wp_tenrec_execs）
 │   ├── class-vehicle.php          ← 車両マスタ（wp_tenrec_vehicles）・社員マスタ照会
 │   ├── class-base.php             ← 拠点の追加・廃止
+│   ├── class-excel-import.php    ← 点呼記録簿Excelの取込
+│   ├── class-xlsx-reader.php     ← xlsx / xlsm の読み取り
 │   ├── class-roster.php           ← いつもの車番・表示する社員の選択
 │   └── class-vehicle-type.php     ← 車種リスト（option: tenrec_vehicle_types）
 ├── admin/
@@ -62,6 +71,7 @@ roll-call-record/
 │       ├── admin.js
 │       └── admin.css
 ├── tests/frame-regression.php     ← 勤務枠の回帰テスト（php tests/frame-regression.php）
+├── tests/import-regression.php    ← Excel取込の回帰テスト（php tests/import-regression.php）
 └── README.txt
 
 == 画面と権限 ==
@@ -81,6 +91,7 @@ roll-call-record/
   tenrec_daily_save_row / tenrec_daily_save_staff / tenrec_daily_delete_row
   tenrec_daily_clear / tenrec_daily_copy_prev / tenrec_daily_restore
   （tenrec_daily_save / tenrec_daily_delete は v2.1 以前の画面用。常にエラーを返す）
+  tenrec_import_preview（base, file, untimed）/ tenrec_import_run（同左＋days）
   tenrec_roster_select（ymd, hide, show）/ tenrec_roster_set_default（hide, show）/ tenrec_roster_set_aff_base（aff, base）
   tenrec_base_change（op, name）/ tenrec_exec_set_base（id, base）
   tenrec_exec_save / tenrec_exec_delete
