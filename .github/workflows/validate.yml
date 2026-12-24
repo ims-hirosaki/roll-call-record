@@ -1,0 +1,34 @@
+name: Validate plugin
+
+# 配置のワークフローからも呼ばれる（検査に通らなければ配置しない）
+on:
+  push:
+    branches-ignore:
+      - main
+      - staging
+  pull_request:
+  workflow_call:
+
+jobs:
+  php-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Reject unresolved merge conflicts
+        run: |
+          if git grep -n -E '^(<<<<<<<|=======|>>>>>>>)( |$)'; then
+            echo 'Unresolved merge-conflict markers were found.' >&2
+            exit 1
+          fi
+
+      - name: Check PHP syntax
+        run: find . -name '*.php' -print0 | xargs -0 -n1 php -l
+
+      - name: Check JavaScript syntax
+        run: git ls-files -z '*.js' | xargs -0 -n1 node --check
+
+      - name: Run tests
+        run: |
+          for t in tests/*.php; do echo "== $t"; php "$t"; done
+          for t in tests/*.js; do echo "== $t"; node "$t"; done

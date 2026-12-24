@@ -2,7 +2,7 @@
 /**
  * Plugin Name: 点呼記録システム
  * Description: 有限会社たんぽぽ運送 — 点呼記録・日常点検表・執行者／車両マスタの管理
- * Version:     2.9.1
+ * Version:     2.10.0
  * Author:      たんぽぽ運送システム
  * Text Domain: tenrec
  *
@@ -14,7 +14,7 @@
 if ( ! defined( 'ABSPATH' ) ) exit;
 
 // ── 定数 ─────────────────────────────────────────────
-define( 'TENREC_VERSION',    '2.9.1' );
+define( 'TENREC_VERSION',    '2.10.0' );
 define( 'TENREC_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'TENREC_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 
@@ -64,4 +64,18 @@ add_filter( 'tanpopo_roles_ready_tools', array( 'TENREC_Caps', 'register_ready' 
  */
 function tenrec_get_work_frames( $from, $to, $employee_id = null ) {
     return TENREC_Frame::get( $from, $to, $employee_id );
+}
+
+/**
+ * 【公開関数】「入力完了」にした日と、その日に点呼がない（勤務していない）と確認した社員を返す。
+ * ここに社員がいない日は、点呼の入れ忘れかもしれないため、「勤務なし」と確定しないこと。
+ *
+ * @param string $from 稼働日 YYYYMMDD
+ * @param string $to   稼働日 YYYYMMDD
+ * @return array [ 'YYYYMMDD' => [ 拠点名 => [ at, by, absent => [ wp_emp_master.id, ... ] ] ] ]
+ */
+function tenrec_get_done_days( $from, $to ) {
+    return array_filter( array_map( function ( $day ) {
+        return $day['done'];
+    }, TENREC_Daily::get_range( $from, $to ) ) );
 }

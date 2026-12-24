@@ -7,7 +7,7 @@ if ( ! defined( 'ABSPATH' ) ) exit;
 class TENREC_DB_Install {
 
     /** スキーマのバージョン（テーブル構造を変えたときだけ上げる） */
-    const DB_VERSION = '1.5.0';
+    const DB_VERSION = '1.6.0';
 
     public static function install() {
         global $wpdb;
@@ -27,6 +27,7 @@ class TENREC_DB_Install {
             helper2 VARCHAR(100) DEFAULT '',
             entries LONGTEXT NOT NULL DEFAULT '[]' COMMENT 'JSON array of entry objects',
             staff LONGTEXT NULL COMMENT '拠点ごとの点呼執行者（JSON）',
+            done LONGTEXT NULL COMMENT '拠点ごとの入力完了と、点呼がないことを確認した社員（JSON）',
             updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
             PRIMARY KEY (id),
             UNIQUE KEY ymd (ymd)
@@ -126,9 +127,10 @@ class TENREC_DB_Install {
             }
         }
 
-        // v2.6.0：拠点ごとの点呼執行者・執行者マスタ・車両マスタ
+        // v2.6.0：拠点ごとの点呼執行者・執行者マスタ・車両マスタ／v2.10.0：入力完了
         foreach ( array(
             array( $daily, 'staff', 'LONGTEXT NULL' ),
+            array( $daily, 'done', 'LONGTEXT NULL' ),
             array( $execs, 'base', "VARCHAR(50) NOT NULL DEFAULT ''" ),
             array( $vehicles, 'base', "VARCHAR(50) NOT NULL DEFAULT ''" ),
         ) as $c ) {

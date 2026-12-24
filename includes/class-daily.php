@@ -67,6 +67,8 @@ class TENREC_Daily {
         $day['entries']   = self::with_rids( is_array( $entries ) ? $entries : array() );
         $staff            = json_decode( (string) ( $row['staff'] ?? '' ), true );
         $day['staff']     = is_array( $staff ) ? $staff : array();
+        $done             = json_decode( (string) ( $row['done'] ?? '' ), true );
+        $day['done']      = is_array( $done ) ? $done : array();
         $day['updatedAt'] = (string) $row['updated_at'];
         return $day;
     }
@@ -92,13 +94,13 @@ class TENREC_Daily {
     /**
      * 期間内の日次記録を取得する。
      *
-     * @return array [ 'YYYYMMDD' => [ supervisor, manager, manager2, helper, helper2, staff, entries, updatedAt ] ]
+     * @return array [ 'YYYYMMDD' => [ supervisor, manager, manager2, helper, helper2, staff, done, entries, updatedAt ] ]
      */
     public static function get_range( $from, $to ) {
         global $wpdb;
         $table = self::table();
         $rows  = $wpdb->get_results( $wpdb->prepare(
-            "SELECT ymd, supervisor, manager, manager2, helper, helper2, entries, staff, updated_at FROM {$table} WHERE ymd BETWEEN %s AND %s ORDER BY ymd",
+            "SELECT ymd, supervisor, manager, manager2, helper, helper2, entries, staff, done, updated_at FROM {$table} WHERE ymd BETWEEN %s AND %s ORDER BY ymd",
             $from, $to
         ), ARRAY_A );
 
@@ -116,14 +118,14 @@ class TENREC_Daily {
         global $wpdb;
         $table = self::table();
         $row   = $wpdb->get_row( $wpdb->prepare(
-            "SELECT supervisor, manager, manager2, helper, helper2, entries, staff, updated_at FROM {$table} WHERE ymd = %s",
+            "SELECT supervisor, manager, manager2, helper, helper2, entries, staff, done, updated_at FROM {$table} WHERE ymd = %s",
             $ymd
         ), ARRAY_A );
         return $row ? self::format_row( $row ) : null;
     }
 
     private static function empty_day() {
-        return array_fill_keys( self::STAFF_FIELDS, '' ) + array( 'staff' => array(), 'entries' => array(), 'updatedAt' => '' );
+        return array_fill_keys( self::STAFF_FIELDS, '' ) + array( 'staff' => array(), 'done' => array(), 'entries' => array(), 'updatedAt' => '' );
     }
 
     /** その拠点の点呼執行者。拠点ごとの記録がない日（v2.5.0 以前）は、全拠点共通だった記録を使う */
@@ -195,11 +197,12 @@ class TENREC_Daily {
         }
         $values[] = wp_json_encode( array_values( $day['entries'] ) );
         $values[] = wp_json_encode( (object) $day['staff'] );
+        $values[] = wp_json_encode( (object) $day['done'] );
 
         return $wpdb->query( $wpdb->prepare(
-            "INSERT INTO {$table} (ymd, supervisor, manager, manager2, helper, helper2, entries, staff)
-             VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-             ON DUPLICATE KEY UPDATE supervisor=%s, manager=%s, manager2=%s, helper=%s, helper2=%s, entries=%s, staff=%s",
+            "INSERT INTO {$table} (ymd, supervisor, manager, manager2, helper, helper2, entries, staff, done)
+             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+             ON DUPLICATE KEY UPDATE supervisor=%s, manager=%s, manager2=%s, helper=%s, helper2=%s, entries=%s, staff=%s, done=%s",
             array_merge( array( $ymd ), $values, $values )
         ) );
     }
@@ -349,6 +352,106 @@ class TENREC_Daily {
             $staff[ $field ]       = $to;
             $day['staff'][ $base ] = $staff;
             return array( 'day' => $day, 'log' => array( array( '', 'staff_update', $before, array( $field => $to, 'base' => $base ) ) ) );
+        } );
+    }
+
+    // ── 入力完了（要件 RC-12。V7の「勤務なし」の確定に使う） ──
+
+    /**
+     * その日に点呼がない、拠点の社員。
+     * 退職済みの社員は、同じ月に点呼がある（その月は在籍していた）人だけを含める。
+     *
+     * @return array [ absent => [ TENREC_Employee の1件, ... ], unresolved => 社員が決まらない点呼の数 ]
+     */
+    private static function absent( $ymd, $base, $entries ) {
+        $present    = array();
+        $unresolved = 0;
+        foreach ( TENREC_Frame::build_day( $ymd, $entries ) as $f ) {
+            if ( $f['employee_id'] ) {
+                $present[ $f['employee_id'] ] = true;
+                continue;
+            }
+            $row_base    = (string) ( array_values( $entries )[ $f['rows'][0] - 1 ]['base'] ?? '' );
+            $unresolved += in_array( $row_base, array( '', $base ), true ) ? 1 : 0;
+        }
+
+        $absent = array();
+        $worked = null;
+        foreach ( TENREC_Employee::all() as $e ) {
+            if ( isset( $present[ $e['id'] ] ) || TENREC_Roster::base_of( $e ) !== $base ) {
+                continue;
+            }
+            if ( ! $e['active'] ) {
+                if ( null === $worked ) {
+                    $worked = array();
+                    foreach ( self::get_range( substr( $ymd, 0, 6 ) . '01', substr( $ymd, 0, 6 ) . '31' ) as $d => $day ) {
+                        foreach ( TENREC_Frame::build_day( (string) $d, $day['entries'] ) as $f ) {
+                            $worked[ (int) $f['employee_id'] ] = true;
+                        }
+                    }
+                }
+                if ( ! isset( $worked[ $e['id'] ] ) ) {
+                    continue;
+                }
+            }
+            $absent[] = $e;
+        }
+        return array( 'absent' => $absent, 'unresolved' => $unresolved );
+    }
+
+    /**
+     * 入力完了の状態。
+     * missing は、点呼がなく、休みと確認されてもいない社員（完了の後に点呼を消した・所属が変わったなど）。
+     */
+    public static function done_state( $ymd, $base ) {
+        $day    = self::get_one( $ymd );
+        $day    = $day ? $day : self::empty_day();
+        $done   = $day['done'][ $base ] ?? null;
+        $known  = $done ? array_map( 'intval', (array) $done['absent'] ) : array();
+        $now    = self::absent( $ymd, $base, $day['entries'] );
+        $hidden = TENREC_Roster::hidden( $ymd );
+        $people = array();
+        foreach ( $now['absent'] as $e ) {
+            $people[] = array( 'id' => $e['id'], 'code' => $e['code'], 'name' => $e['name'], 'hidden' => in_array( $e['id'], $hidden, true ), 'confirmed' => in_array( $e['id'], $known, true ) );
+        }
+        return array(
+            'past'       => $ymd < current_time( 'Ymd' ),
+            'done'       => $done ? array( 'at' => (string) $done['at'], 'by' => (string) $done['by'] ) : null,
+            'absent'     => $people,
+            'unresolved' => $now['unresolved'],
+        );
+    }
+
+    /**
+     * その拠点の1日分を「入力完了」にする。
+     *
+     * @param int[] $ids 画面で「点呼なし＝勤務していない」と確認した社員。今の記録と違えば、確認し直してもらう
+     */
+    public static function set_done( $ymd, $base, $ids ) {
+        if ( $ymd >= current_time( 'Ymd' ) ) {
+            return self::error( 'not_past', '入力完了にできるのは、前の日までです。' );
+        }
+        return self::mutate( $ymd, '', function ( $day ) use ( $ymd, $base, $ids ) {
+            $now = array_column( self::absent( $ymd, $base, $day['entries'] )['absent'], 'id' );
+            sort( $now );
+            sort( $ids );
+            if ( $now !== $ids ) {
+                return self::error( 'changed', '確認している間に、点呼の記録か社員の情報が変わりました。もう一度確認してください。' );
+            }
+            $before               = $day['done'][ $base ] ?? null;
+            $day['done'][ $base ] = array( 'at' => current_time( 'mysql' ), 'by' => (string) wp_get_current_user()->display_name, 'absent' => $now );
+            return array( 'day' => $day, 'log' => array( array( '', 'day_done', array( 'absent' => $before ? $before['absent'] : array() ), array( 'base' => $base, 'absent' => $now ) ) ) );
+        } );
+    }
+
+    public static function unset_done( $ymd, $base ) {
+        return self::mutate( $ymd, '', function ( $day ) use ( $base ) {
+            if ( ! isset( $day['done'][ $base ] ) ) {
+                return array( 'day' => $day, 'log' => array() );
+            }
+            $before = $day['done'][ $base ];
+            unset( $day['done'][ $base ] );
+            return array( 'day' => $day, 'log' => array( array( '', 'day_undone', array( 'absent' => $before['absent'] ), array( 'base' => $base ) ) ) );
         } );
     }
 
@@ -725,6 +828,19 @@ class TENREC_Daily {
     public static function ajax_copy_prev() {
         TENREC_Ajax_Helper::verify( TENREC_Caps::cap( TENREC_Caps::EDIT ) );
         self::respond( self::copy_prev( TENREC_Ajax_Helper::ymd_param(), self::base_param() ) );
+    }
+
+    public static function ajax_done_state() {
+        TENREC_Ajax_Helper::verify( TENREC_Caps::cap( TENREC_Caps::VIEW ) );
+        wp_send_json_success( self::done_state( TENREC_Ajax_Helper::ymd_param(), self::base_param() ) );
+    }
+
+    public static function ajax_set_done() {
+        TENREC_Ajax_Helper::verify( TENREC_Caps::cap( TENREC_Caps::EDIT ) );
+        $ymd  = TENREC_Ajax_Helper::ymd_param();
+        $base = self::base_param();
+        $ids  = array_map( 'intval', array_filter( TENREC_Ajax_Helper::json_param( 'absent' ), 'is_scalar' ) );
+        self::respond( '1' === TENREC_Ajax_Helper::text_param( 'done' ) ? self::set_done( $ymd, $base, $ids ) : self::unset_done( $ymd, $base ) );
     }
 
     public static function ajax_restore() {
