@@ -160,6 +160,9 @@
       `<option value="${esc(v)}" ${v === selected ? 'selected' : ''}>${v ? esc(v) : '— 選択 —'}</option>`
     ).join('');
   }
+  function carPlaceholder(usual) {
+    return usual.length > 1 && roster.cars.length ? `— 選択（候補${usual.length}台）—` : '— 選択 —';
+  }
   /** 車番の選択肢。その人のいつもの車番を先頭に出す */
   function carOptions(selected, usual) {
     if (!roster.cars.length) return optionsHTML(vehicleMaster.map(carLabel).filter(Boolean), selected);
@@ -168,7 +171,7 @@
     const opt = v => `<option value="${esc(v)}" ${v === selected ? 'selected' : ''}>${esc(v)}</option>`;
     const rest = all.filter(v => !usual.includes(v));
     if (selected && !usual.includes(selected) && !rest.includes(selected)) rest.push(selected);
-    return `<option value="">${usual.length > 1 && !selected ? `— 選択（候補${usual.length}台）—` : '— 選択 —'}</option>
+    return `<option value="">${selected ? '— 選択 —' : carPlaceholder(usual)}</option>
       ${usual.length ? `<optgroup label="いつもの車番">${usual.map(opt).join('')}</optgroup>` : ''}
       <optgroup label="${esc(currentBase || 'そのほか')}">${rest.filter(v => !other.has(v)).map(opt).join('')}</optgroup>
       ${other.size ? `<optgroup label="ほかの拠点">${rest.filter(v => other.has(v)).map(opt).join('')}</optgroup>` : ''}`;
@@ -849,6 +852,23 @@
     return lockIfViewer(s);
   }
 
+  /**
+   * 候補の多い選択欄。最初は今の値だけを入れておき、欄に触れたときに全候補を入れる。
+   * 全行に全候補を入れると1日分で数万個になり、表示のたびにブラウザが止まるため。
+   */
+  function lazyOptions(s, value, label, html) {
+    s.innerHTML = choiceOptions([[value, label]], value);
+    const fill = () => {
+      s.removeEventListener('pointerdown', fill);
+      s.removeEventListener('focus', fill);
+      s.innerHTML = html();
+      s.value = value;
+    };
+    s.addEventListener('pointerdown', fill); // 候補の一覧が開く前に入れる
+    s.addEventListener('focus', fill);       // キーボードでの移動
+    return s;
+  }
+
   function choiceOptions(choices, selected) {
     return choices.map(([v, t]) => `<option value="${esc(v)}" ${v === selected ? 'selected' : ''}>${esc(t)}</option>`).join('');
   }
@@ -925,17 +945,22 @@
       return lockIfViewer(s);
     }
     const linked = val(e, 'empId');
-    const choices = [['', '— 選択 —']];
-    if (!linked && e.driver) {
+    const label = x => `${x.code} ${x.name}${x.active ? '' : '（退職）'}`;
+    let now = ['', '— 選択 —']; // 今の値
+    if (linked) {
+      now = [linked, empById.has(linked) ? label(empById.get(linked)) : '⚠ ' + e.driver];
+    } else if (e.driver) {
       const n = matchEmployees(e.driver).length;
       if (n !== 1) s.classList.add('is-unset');
-      choices.push(['keep', (n === 1 ? '' : '⚠ ') + e.driver + (n === 1 ? '' : n ? '（同姓同名）' : '（未照合）')]);
+      now = ['keep', (n === 1 ? '' : '⚠ ') + e.driver + (n === 1 ? '' : n ? '（同姓同名）' : '（未照合）')];
     }
-    const others = [];
-    employees.filter(x => x.active || String(x.id) === linked).forEach(x => (currentBase && x.active && employeeBase(x) !== currentBase ? others : choices).push([String(x.id), `${x.code} ${x.name}${x.active ? '' : '（退職）'}`]));
-    if (linked && !employees.some(x => String(x.id) === linked)) choices.push([linked, '⚠ ' + e.driver]);
-    s.innerHTML = choiceOptions(choices, linked || (e.driver ? 'keep' : ''))
-      + (others.length ? `<optgroup label="ほかの拠点">${choiceOptions(others, linked)}</optgroup>` : '');
+    lazyOptions(s, now[0], now[1], () => {
+      const choices = [['', '— 選択 —']], others = [];
+      if (now[0] === 'keep') choices.push(now);
+      employees.filter(x => x.active || String(x.id) === linked).forEach(x => (currentBase && x.active && employeeBase(x) !== currentBase ? others : choices).push([String(x.id), label(x)]));
+      if (linked && !empById.has(linked)) choices.push(now);
+      return choiceOptions(choices, now[0]) + (others.length ? `<optgroup label="ほかの拠点">${choiceOptions(others, now[0])}</optgroup>` : '');
+    });
     s.addEventListener('change', function () {
       if (this.value === 'keep') return;
       const emp = employees.find(x => String(x.id) === this.value);
@@ -974,7 +999,7 @@
     affSpan.textContent = emp ? emp.aff || '未所属' : '';
     tr.appendChild(makeTd(affSpan.textContent, affSpan));
     const usual = (emp && roster.people[emp.id] && roster.people[emp.id].cars) || [];
-    tr.appendChild(makeTd(v('car') + '|' + usual.join('|'), makeSelectEl(carOptions(v('car'), usual), 'tenrec-sel-entry w110', rid, 'car')));
+    tr.appendChild(makeTd(v('car') + '|' + usual.join('|'), lazyOptions(makeSelectEl('', 'tenrec-sel-entry w110', rid, 'car'), v('car'), v('car') || carPlaceholder(usual), () => carOptions(v('car'), usual))));
     const driverTd = makeTd(v('empId') + '|' + v('driver'), makeDriverSelEl(e));
     driverTd.className = 'col-driver';
     tr.appendChild(driverTd);
@@ -989,7 +1014,7 @@
       mark.textContent = v(p + 'Method') ? '〇' : '';
       tr.appendChild(makeTd(mark.textContent, mark));
       tr.appendChild(makeTd(v(p + 'Time') + '|' + v(p + 'Day'), makeTimeInputEl(e, p), makeDaySelEl(e, p)));
-      tr.appendChild(makeTd(v(p + 'Exec'), makeSelectEl(execOptions(v(p + 'Exec')), 'tenrec-sel-entry w90', rid, p + 'Exec')));
+      tr.appendChild(makeTd(v(p + 'Exec'), lazyOptions(makeSelectEl('', 'tenrec-sel-entry w90', rid, p + 'Exec'), v(p + 'Exec'), v(p + 'Exec') || '— 選択 —', () => execOptions(v(p + 'Exec')))));
     });
 
     tr.appendChild(makeTd(v('note'), makeTextInputEl(v('note'), '100px', rid, 'note')));
