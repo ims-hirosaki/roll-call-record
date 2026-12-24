@@ -6,7 +6,12 @@ on:
       - main # masterにpushしたら実行
 
 jobs:
+  # 検査に通ったときだけ配置する
+  validate:
+    uses: ./.github/workflows/validate.yml
+
   deploy:
+    needs: validate
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v3
@@ -19,3 +24,9 @@ jobs:
           password: ${{ secrets.FTP_PASSWORD }}
           local-dir: ./
           server-dir: /xs969605.xsrv.jp/public_html/inhouse/wp-content/plugins/roll-call-record/
+          # 実行に使わないファイルは置かない（先頭の3行は初期値。消さないこと）
+          exclude: |
+            **/.git*
+            **/.git*/**
+            **/node_modules/**
+            tests/**

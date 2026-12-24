@@ -701,6 +701,7 @@
     </div>
 
     <div id="daily-check"></div>
+    <div id="daily-done"></div>
 
     <div class="daily-section">
       <div class="card-title section-title">👥 点呼執行者${currentBase ? `（${esc(currentBase)}）` : ''}</div>
@@ -1202,6 +1203,7 @@
   // ── 確認が必要な記録 ──
   let checkSeq = 0;
   async function refreshCheck() {
+    refreshDone();
     const box = document.getElementById('daily-check');
     if (!box) return;
     const ymd = currentDate, seq = ++checkSeq;
@@ -1233,14 +1235,68 @@
       : `<div class="check-panel is-ok">✓ ${shown}人分の点呼に、確認が必要な点はありません。</div>`;
   }
 
+  // ── 入力完了（点呼がない人を、休みと確認する） ──
+  let doneSeq = 0;
+  async function refreshDone() {
+    const box = document.getElementById('daily-done');
+    if (!box || !(D.bases || []).includes(currentBase)) return;
+    const ymd = currentDate, seq = ++doneSeq;
+    let s;
+    try {
+      s = await ajax('tenrec_daily_done_state', { ymd, base: currentBase });
+    } catch (e) {
+      if (seq === doneSeq) box.innerHTML = '<div class="check-panel is-ng">入力完了の状態を確認できませんでした。「最新を表示」を押してください。</div>';
+      return;
+    }
+    if (seq !== doneSeq || ymd !== currentDate) return;
+    const missing = s.absent.filter(x => !x.confirmed);
+    const button = (done, label) => CAN_EDIT && s.past ? ` <button type="button" class="btn btn-${done ? 'primary' : 'secondary'} btn-sm" data-done="${done ? 1 : 0}">${label}</button>` : '';
+    if (!s.past) box.innerHTML = '';
+    else if (!s.done) box.innerHTML = `<div class="check-panel is-ng">この日の点呼は、まだ「入力完了」になっていません。${button(true, '入力を完了にする')}</div>`;
+    else if (missing.length) box.innerHTML = `<div class="check-panel is-ng">入力完了の後で、点呼がなく、休みとも確認していない人が出ました：<b>${missing.map(x => esc(x.name)).join('、')}</b>${button(true, 'もう一度確認する')}${button(false, '入力完了を取り消す')}</div>`;
+    else box.innerHTML = `<div class="check-panel is-ok">✓ 入力完了（${esc(s.done.at.slice(0, 16))} ${esc(s.done.by)}）。点呼がない ${s.absent.length}人は、勤務していないと確認済みです。${button(false, '取り消す')}</div>`;
+    box.querySelectorAll('[data-done]').forEach(b => b.addEventListener('click', () => setDone(ymd, b.dataset.done === '1')));
+  }
+
+  async function setDone(ymd, on) {
+    if (!whenSaved()) return;
+    notice('');
+    try {
+      const send = { ymd, base: currentBase, done: on ? '1' : '0' };
+      if (on) {
+        const s = await ajax('tenrec_daily_done_state', { ymd, base: currentBase });
+        const names = list => list.map(x => `・${x.name}`).join('\n');
+        const shown = s.absent.filter(x => !x.hidden), hidden = s.absent.filter(x => x.hidden);
+        const r = await dialog({
+          title: `${formatDateJa(ymd)}（${currentBase}）の入力を完了にします`,
+          message: (s.absent.length ? `次の ${s.absent.length}人は、点呼がありません。全員、この日は勤務していませんか？\n（登録すると、勤怠管理のV7で「勤務なし」と確定します）` : 'この拠点の全員に点呼があります。')
+            + (shown.length ? '\n\n' + names(shown) : '')
+            + (hidden.length ? `\n\n【一覧に出していない人】\n${names(hidden)}` : '')
+            + (s.unresolved ? `\n\n※運転者が決まらない点呼が ${s.unresolved}件あります。上の人の点呼でないか、先に確かめてください。` : ''),
+          buttons: [['', '戻って直す', 'btn-secondary'], ['ok', s.absent.length ? '全員勤務なし。完了にする' : '完了にする', 'btn-primary']]
+        });
+        if (!r.value) return;
+        send.absent = s.absent.map(x => x.id);
+      }
+      await ajax('tenrec_daily_set_done', send);
+    } catch (e) { notice(`${on ? '入力完了に' : '取り消し'}できませんでした。${e.message}`); }
+    await refreshDay(ymd);
+    if (ymd === currentDate) refreshDone();
+  }
+
   // ── 訂正履歴 ──
-  const ACTION_LABELS = { row_add: '行を追加', row_update: '変更', row_delete: '行を削除', day_clear: 'クリア', day_copy: '前日コピー', day_import: 'Excel取込', staff_update: '執行者を変更', restore: '復元' };
+  const ACTION_LABELS = { row_add: '行を追加', row_update: '変更', row_delete: '行を削除', day_clear: 'クリア', day_copy: '前日コピー', day_import: 'Excel取込', staff_update: '執行者を変更', restore: '復元', day_done: '入力完了', day_undone: '入力完了を取消' };
 
   function historyDetail(h) {
     if (h.action === 'row_add' || h.action === 'row_update' || h.action === 'staff_update') {
       return Object.keys(h.before || {}).filter(f => f !== 'empId' && !/Kakunin$/.test(f))
         .map(f => `${esc(fieldLabel(f))}：${esc(fieldText(f, h.before[f]))} → <b>${esc(fieldText(f, h.after[f]))}</b>`).join('<br>');
     }
+    if (h.action === 'day_done') {
+      const ids = (h.after && h.after.absent) || [];
+      return ids.length ? `点呼なしを確認（${ids.length}人）：` + ids.map(id => esc((employees.find(x => x.id === Number(id)) || { name: '社員ID ' + id }).name)).join('、') : '点呼がない人はいません';
+    }
+    if (h.action === 'day_undone') return '';
     const src = h.action === 'row_delete' || h.action === 'day_clear' ? h.before : h.after;
     const rows = ((src && src.entries) || []).filter(e => !isBlank(e));
     const names = rows.map(e => esc(e.driver || e.car || '運転者なし'));
@@ -2160,7 +2216,15 @@ window.onload = function() {
     } catch (e) { alert('追加に失敗しました: ' + e.message); }
   }
 
+  /** 削除の確認。元に戻せないため、対象を示して聞く */
+  async function confirmDelete(what, detail) {
+    const r = await dialog({ title: `${what}を削除します`, message: `${detail}\n\n元に戻せません。過去の点呼記録に入っている名前や車番は、そのまま残ります。`, buttons: [['', 'キャンセル', 'btn-secondary'], ['ok', '削除する', 'btn-danger']] });
+    return !!r.value;
+  }
+
   async function deleteExec(id) {
+    const e = execMaster.find(x => x.id === id);
+    if (!e || !await confirmDelete('点呼執行者', `${e.name}（${e.day}　${e.start || '—'}～${e.end || '—'}　${e.base || '全拠点'}）`)) return;
     try {
       await ajax('tenrec_exec_delete', { id });
       execMaster = execMaster.filter(e => e.id !== id);
@@ -2327,6 +2391,8 @@ window.onload = function() {
   }
 
   async function deleteVehicle(id) {
+    const v = vehicleMaster.find(x => x.id === id);
+    if (!v || !await confirmDelete('車両', `${carLabel(v)}${v.driver ? `（乗務員：${v.driver}）` : ''}`)) return;
     try {
       await ajax('tenrec_vehicle_delete', { id });
       vehicleMaster = vehicleMaster.filter(v => v.id !== id);
