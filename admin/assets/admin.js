@@ -776,7 +776,7 @@
     shown.forEach((e, i) => {
       let tr = rows.get(e.rid);
       rows.delete(e.rid);
-      const sig = JSON.stringify(e);
+      const sig = JSON.stringify(e) + needsStartDay(currentDate, e); // ほかの行が増えても、実施日の欄が変わる
       if (!tr) { tr = buildEntryTr(e); tr._sig = sig; } else if (tr._sig !== sig) tr._sig = patchRow(tr, e) ? sig : '';
       if (tbody.children[i] !== tr) tbody.insertBefore(tr, tbody.children[i] || null);
       tr.cells[0].textContent = i + 1;
@@ -899,15 +899,35 @@
     return lockIfViewer(inp);
   }
 
-  /** 点呼を実施した日（当日・翌日…）。1回目の点呼をした日が稼働日なので、2回目以降だけに出す */
+  /**
+   * 同じ人の、点呼が入っているほかの行（途中で車両を替えた日は、車両ごとに行が分かれる）
+   */
+  function otherRows(ymd, e) {
+    const emp = entryEmployee(e);
+    return emp ? getOrCreateDay(ymd).entries.filter(o => o !== e && o.rid !== e.rid && !o._roster && PFXS.some(p => o[p + 'Time']) && entryEmployee(o) === emp) : [];
+  }
+  /** 1回目の乗務前点呼にも実施日が要る行か。1行だけの人は、その点呼をした日が稼働日なので要らない */
+  function needsStartDay(ymd, e) {
+    return !!val(e, 'g1Time') && (Number(val(e, 'g1Day')) > 0 || otherRows(ymd, e).length > 0);
+  }
+
+  /** 点呼を実施した日（当日・翌日…）。1回目の点呼には、車両を替えて行が分かれている人だけに出す */
   function makeDaySelEl(e, p) {
-    if (p === 'g1' || !val(e, p + 'Time')) return null;
-    const cur = val(e, p + 'Day');
+    if (!val(e, p + 'Time') || (p === 'g1' && !needsStartDay(currentDate, e))) return null;
+    const cur = val(e, p + 'Day') || (p === 'g1' ? '0' : '');
     const choices = [];
     for (let n = 0; n <= MAX_DAY; n++) choices.push([String(n), `${dayName(n)} ${mdLabel(shiftYmd(currentDate, n))}`]);
     if (cur === '') choices.unshift(['', '⚠ 日付未確認']);
     const s = makeSelectEl(choiceOptions(choices, cur), 'tenrec-sel-day' + (cur === '' ? ' is-unset' : cur !== '0' ? ' is-next' : ''), e.rid, p + 'Day');
     s.setAttribute('aria-label', '点呼を実施した日');
+    if (p === 'g1') {
+      s.title = '途中で車両を替えたとき、この車両に乗る前の点呼をした日';
+      s.addEventListener('change', ev => { // その行の後ろの点呼も、同じ日数だけ動かす
+        ev.stopImmediatePropagation();
+        const now = findEntry(currentDate, e.rid); // e は、この欄を作ったときの内容なので使わない
+        if (now) updateEntry(currentDate, e.rid, startDayChanges(now, Number(s.value)));
+      }, true);
+    }
     return s;
   }
 
@@ -1013,7 +1033,7 @@
       mark.className = 'kakunin-cell';
       mark.textContent = v(p + 'Method') ? '〇' : '';
       tr.appendChild(makeTd(mark.textContent, mark));
-      tr.appendChild(makeTd(v(p + 'Time') + '|' + v(p + 'Day'), makeTimeInputEl(e, p), makeDaySelEl(e, p)));
+      tr.appendChild(makeTd(v(p + 'Time') + '|' + v(p + 'Day') + '|' + (p === 'g1' && needsStartDay(currentDate, e)), makeTimeInputEl(e, p), makeDaySelEl(e, p)));
       tr.appendChild(makeTd(v(p + 'Exec'), lazyOptions(makeSelectEl('', 'tenrec-sel-entry w90', rid, p + 'Exec'), v(p + 'Exec'), v(p + 'Exec') || '— 選択 —', () => execOptions(v(p + 'Exec')))));
     });
 
@@ -1086,6 +1106,16 @@
     syncRows();
   }
 
+  /** 1回目の乗務前点呼の日を変えるときの、その行の点呼の実施日 */
+  function startDayChanges(entry, day) {
+    const move = day - (Number(val(entry, 'g1Day')) || 0), out = { g1Day: String(day) };
+    PFXS.slice(1).forEach(q => {
+      const cur = val(entry, q + 'Day');
+      if (val(entry, q + 'Time') && cur !== '') out[q + 'Day'] = String(Math.min(MAX_DAY, Math.max(0, Number(cur) + move)));
+    });
+    return out;
+  }
+
   /** prev（稼働日の0時からの分数）以降で、その時刻に最初になる日 */
   function autoDay(prev, time) {
     const [h, m] = time.split(':').map(Number);
@@ -1132,6 +1162,27 @@
     updateEntry(ymd, rid, next);
   }
 
+  /**
+   * 1回目の乗務前点呼の実施日。車両を替えて行が分かれている人だけ、翌日かどうかを確認する。
+   * @returns {Promise<string|null>} 実施日（空 = 当日）。入力し直すなら null
+   */
+  async function askStartDay(ymd, entry, time) {
+    const starts = otherRows(ymd, entry).filter(o => !(Number(val(o, 'g1Day')) > 0)).map(o => pointMinutes(o, 'g1')).filter(x => x !== null);
+    if (!starts.length) return '';
+    const first = Math.min(...starts), chosen = val(entry, 'g1Day');
+    const early = pointMinutes({ g1Time: time }, 'g1') < first;
+    if (Number(chosen) > 0 ? early : (chosen === '0' || !early)) return chosen;
+    const next = Number(chosen) || 1;
+    const r = await dialog({
+      title: '実施した日の確認',
+      message: `同じ人の、別の車両の乗務前点呼（${hm(first)}）があります。\n${time} は、どちらの日に実施した点呼ですか？`,
+      buttons: [['', '入力し直す', 'btn-secondary'],
+        ['0', `当日（${mdLabel(ymd)}）`, 'btn-secondary'],
+        [String(next), `${dayName(next)}（${mdLabel(shiftYmd(ymd, next))}）`, 'btn-primary']]
+    });
+    return r.value || null;
+  }
+
   /** 前の点呼より早い時刻なら、翌日かどうかを確認してから保存する */
   async function commitTime(inp, ymd, rid, p) {
     const entry = findEntry(ymd, rid);
@@ -1145,7 +1196,12 @@
     const time = inp.value;
     if (time === old) { syncRows(); return; }
     if (!time) { await saveTime(ymd, rid, p, { [p + 'Time']: '', [p + 'Day']: '' }); return; }
-    if (p === 'g1') { await saveTime(ymd, rid, p, { g1Time: time }); return; }
+    if (p === 'g1') {
+      const day = await askStartDay(ymd, entry, time);
+      if (day === null) { inp.value = old; inp.focus(); return; }
+      await saveTime(ymd, rid, p, { g1Time: time, g1Day: day });
+      return;
+    }
 
     const before = PFXS.slice(0, PFXS.indexOf(p)).map(q => pointMinutes(entry, q)).filter(x => x !== null);
     const prev = before.length ? Math.max(...before) : 0;
@@ -1584,6 +1640,8 @@
         if (!(e.car || e.driver || e.dest || PFXS.some(p => e[p + 'Time']))) return;
         const points = PFXS.map(p => show(Number(val(e, p + 'Day')) || 0, p, e));
         if (workYmd !== ymd && !points.some(Boolean)) return;
+        // 実施日の表では、翌日に乗り換えた車両の行は、翌日の表だけに出す
+        if (mode === 'actual' && workYmd === ymd && Number(val(e, 'g1Day')) > 0) return;
         rows.push({ e, workYmd, points });
       });
     };
@@ -1883,7 +1941,7 @@ window.onload = function() {
           dest: e.dest,
           empCode: e.empCode || '',
           base: e.base || '',
-          startTime: e[START_PREFIX + 'Time'] || '',
+          startTime: hm(pointMinutes(e, START_PREFIX)),
           startMethod: e[START_PREFIX + 'Method'] || '',
           endTime: lastEndPfx ? hm(pointMinutes(e, lastEndPfx)) : '',  // 翌日は 26:30 の形式
           endMethod: lastEndPfx ? (e[lastEndPfx + 'Method'] || '') : '',
