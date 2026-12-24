@@ -1060,6 +1060,52 @@
     syncRows();
   }
 
+  /** prev（稼働日の0時からの分数）以降で、その時刻に最初になる日 */
+  function autoDay(prev, time) {
+    const [h, m] = time.split(':').map(Number);
+    const day = Math.floor(prev / 1440);
+    return day * 1440 + h * 60 + m < prev ? day + 1 : day;
+  }
+
+  /**
+   * p の点呼を next に直すと「翌日」にする理由がなくなる、後ろの点呼の実施日。
+   * もともと24時間を超えて選ばれていた日は、直す前の時刻から決まる日と違うので含めない。
+   */
+  function laterDays(entry, next, p) {
+    const now = Object.assign({}, entry, next), out = {}, at = PFXS.indexOf(p);
+    const last = e => Math.max(0, ...PFXS.slice(0, at + 1).map(q => pointMinutes(e, q)));
+    let before = last(entry), after = last(now);
+    PFXS.slice(at + 1).forEach(q => {
+      const time = val(entry, q + 'Time'), day = val(entry, q + 'Day');
+      if (!time) return;
+      const to = autoDay(after, time);
+      if (day !== '' && Number(day) === autoDay(before, time) && to < Number(day)) now[q + 'Day'] = out[q + 'Day'] = String(to);
+      before = Math.max(before, pointMinutes(entry, q));
+      after = Math.max(after, pointMinutes(now, q));
+    });
+    return out;
+  }
+
+  /** 時刻を保存する。後ろの点呼が「翌日」のまま残りそうなら、直すかどうかを確認する */
+  async function saveTime(ymd, rid, p, next) {
+    const entry = findEntry(ymd, rid);
+    if (!entry) return;
+    const later = laterDays(entry, next, p);
+    const list = Object.keys(later).map(f => {
+      const q = f.slice(0, 2);
+      return `・${fieldLabel(q + 'Time')} ${val(entry, q + 'Time')}：${dayName(Number(val(entry, f)))} → ${dayName(Number(later[f]))}`;
+    });
+    if (list.length) {
+      const r = await dialog({
+        title: '実施した日の確認',
+        message: `時刻を直したため、後ろの点呼の日も変わる可能性があります。\n${list.join('\n')}`,
+        buttons: [['', '変えない', 'btn-secondary'], ['ok', '上のとおりに直す', 'btn-primary']]
+      });
+      if (r.value) Object.assign(next, later);
+    }
+    updateEntry(ymd, rid, next);
+  }
+
   /** 前の点呼より早い時刻なら、翌日かどうかを確認してから保存する */
   async function commitTime(inp, ymd, rid, p) {
     const entry = findEntry(ymd, rid);
@@ -1072,19 +1118,26 @@
     }
     const time = inp.value;
     if (time === old) { syncRows(); return; }
-    if (!time) { updateEntry(ymd, rid, { [p + 'Time']: '', [p + 'Day']: '' }); return; }
-    if (p === 'g1') { updateEntry(ymd, rid, { g1Time: time }); return; }
+    if (!time) { await saveTime(ymd, rid, p, { [p + 'Time']: '', [p + 'Day']: '' }); return; }
+    if (p === 'g1') { await saveTime(ymd, rid, p, { g1Time: time }); return; }
 
-    const [h, m] = time.split(':').map(Number);
     const before = PFXS.slice(0, PFXS.indexOf(p)).map(q => pointMinutes(entry, q)).filter(x => x !== null);
     const prev = before.length ? Math.max(...before) : 0;
     const prevDay = Math.floor(prev / 1440);
-    let day = prevDay;
-    if (day * 1440 + h * 60 + m < prev) day++;
+    let day = autoDay(prev, time);
     const chosen = val(entry, p + 'Day');
-    if (chosen !== '' && Number(chosen) >= day) {
-      day = Number(chosen);
-    } else if (day > prevDay) {
+    if (chosen !== '' && Number(chosen) > day) {
+      // 直す前の「翌日」を黙って引き継ぐと、当日の点呼が24時間以上後の記録になる
+      const r = await dialog({
+        title: '実施した日の確認',
+        message: `直す前は「${dayName(Number(chosen))}」の点呼でした。\n${time} は、どちらの日に実施した点呼ですか？`,
+        buttons: [['', '時刻を元に戻す', 'btn-secondary'],
+          [chosen, `${dayName(Number(chosen))}（${mdLabel(shiftYmd(ymd, Number(chosen)))}）`, 'btn-secondary'],
+          [String(day), `${dayName(day)}（${mdLabel(shiftYmd(ymd, day))}）`, 'btn-primary']]
+      });
+      if (!r.value) { inp.value = old; inp.focus(); return; }
+      day = Number(r.value);
+    } else if (day > prevDay && chosen !== String(day)) {
       const r = await dialog({
         title: '実施した日の確認',
         message: `前の点呼（${hm(prev)}）より早い時刻です。\n${dayName(day)}（${mdLabel(shiftYmd(ymd, day))}）の ${time} に実施した点呼ですか？`,
@@ -1092,7 +1145,7 @@
       });
       if (!r.value) { inp.value = old; inp.focus(); return; }
     }
-    updateEntry(ymd, rid, { [p + 'Time']: time, [p + 'Day']: String(Math.min(day, MAX_DAY)) });
+    await saveTime(ymd, rid, p, { [p + 'Time']: time, [p + 'Day']: String(Math.min(day, MAX_DAY)) });
   }
 
   // ── 行・1日単位の操作（保存待ちがあるときは、先に保存を終える） ──

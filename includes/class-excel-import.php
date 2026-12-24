@@ -8,12 +8,16 @@ if ( ! defined( 'ABSPATH' ) ) exit;
  * 先に preview で差分を見せ、選んだ日だけを TENREC_Daily::import_day() で保存する。
  *
  * ・Excel は 1 運行 1 行。同じ人・同じ車番の行は、画面と同じく 1 行（最大 3 運行）にまとめる
- * ・前の点呼より早い時刻は翌日とし、確認画面に「翌」と表示する
+ * ・前の点呼より早い時刻は翌日とし、確認画面に「翌」と表示する。33:24 のように日を含む時刻は、その日を使う
+ * ・時刻だけで24時間を超える勤務は当日と区別できないため、短すぎる勤務を知らせる
  * ・社員・車番が 1 つに決まらないときは推測せず、Excel の値のまま入れて知らせる
  */
 class TENREC_Excel_Import {
 
     const FIRST_ROW = 7;
+
+    /** これより短い勤務は、終わりが翌日（24時間超）でないかを知らせる（分） */
+    const SHORT_MIN = 360;
 
     /** 点呼執行者（2行目） */
     const STAFF_COLS = array( 'supervisor' => 'Q', 'manager' => 'R', 'manager2' => 'S', 'helper' => 'T', 'helper2' => 'U' );
@@ -77,6 +81,33 @@ class TENREC_Excel_Import {
         if ( ! $days ) {
             throw new RuntimeException( '日付（YYYYMMDD）のシートがありません。点呼記録簿の Excel か確認してください。' );
         }
+        return self::add_short_warnings( $days );
+    }
+
+    /**
+     * 終わりが翌日だと24時間を超える勤務は、時刻だけの Excel では当日の短い勤務と区別できない。
+     * 推測では直さず、短い勤務を知らせる。翌日のその時刻より前に次の勤務を始めている人は、当日で正しいので除く。
+     */
+    private static function add_short_warnings( $days ) {
+        $frames = array();
+        foreach ( $days as $ymd => $d ) {
+            foreach ( TENREC_Frame::build_day( (string) $ymd, $d['entries'] ) as $f ) {
+                $frames[ $ymd ][ $f['employee_id'] ? 'e' . $f['employee_id'] : 'n' . $f['driver'] ] = $f;
+            }
+        }
+        foreach ( $frames as $ymd => $list ) {
+            $next = gmdate( 'Ymd', gmmktime( 0, 0, 0, (int) substr( $ymd, 4, 2 ), (int) substr( $ymd, 6, 2 ) + 1, (int) substr( $ymd, 0, 4 ) ) );
+            foreach ( $list as $who => $f ) {
+                $start = $frames[ $next ][ $who ]['start_min'] ?? null;
+                if ( null === $f['length_min'] || $f['length_min'] >= self::SHORT_MIN || $f['end_min'] >= 1440 || ( null !== $start && $start < $f['end_min'] ) ) {
+                    continue;
+                }
+                $days[ $ymd ]['warnings'][] = sprintf(
+                    '%s：%02d:%02d ～ %02d:%02d の短い勤務です。終わりが翌日の場合は、取り込んだ後に画面で「翌日」を選んでください。',
+                    $f['driver'], intdiv( $f['start_min'], 60 ), $f['start_min'] % 60, intdiv( $f['end_min'], 60 ), $f['end_min'] % 60
+                );
+            }
+        }
         return $days;
     }
 
@@ -115,7 +146,7 @@ class TENREC_Excel_Import {
             $timed = false;
             foreach ( self::CALL_COLS as $kind => $cols ) {
                 $raw  = $cells[ $cols['Time'] ] ?? '';
-                $time = self::to_time( $raw );
+                list( $time, $date ) = self::to_time( $raw, $ymd );
                 if ( '' === $time && '' !== $raw ) {
                     $day['warnings'][] = "{$who}：点呼時間「{$raw}」を読み取れません。";
                 }
@@ -126,6 +157,9 @@ class TENREC_Excel_Import {
                 if ( ! in_array( $method, array( '', '電話', '対面' ), true ) ) {
                     $day['warnings'][] = "{$who}：点呼方法「{$method}」は画面の選択肢にありません。";
                 }
+                if ( $date > 0 && 'before' === $kind && ! isset( $calls['before'] ) ) {
+                    $day['warnings'][] = "{$who}：乗務前の点呼時間が24時以降です。稼働日が正しいか確認してください。";
+                }
                 $timed          = $timed || '' !== $time;
                 $calls[ $kind ] = array(
                     'Method'  => $method,
@@ -133,6 +167,7 @@ class TENREC_Excel_Import {
                     'AlcoVal' => '' !== self::text( $cells, $cols['AlcoVal'] ) ? self::text( $cells, $cols['AlcoVal'] ) : '0',
                     'Kakunin' => '' !== $method ? '〇' : '', // 画面と同じく、点呼方法に連動させる
                     'Time'    => $time,
+                    'Day'     => $date > 0 ? (string) $date : '', // set_days() で決め直す
                     'Exec'    => $this->exec_name( self::text( $cells, $cols['Exec'] ), $day['warnings'] ),
                 );
             }
@@ -202,15 +237,18 @@ class TENREC_Excel_Import {
         return $day;
     }
 
-    /** 実施日を入れる。前の点呼より早い時刻は翌日とみなす（画面で時刻を入れたときと同じ決め方） */
+    /** 実施日を入れる。Excel の時刻に日が含まれていればそれを使い、前の点呼より早い時刻は翌日とみなす */
     private static function set_days( $e ) {
         $prev = 0;
         foreach ( TENREC_Daily::PREFIXES as $p ) {
             if ( '' === $e[ $p . 'Time' ] ) {
                 continue;
             }
-            $day             = intdiv( $prev, 1440 );
+            $day             = max( intdiv( $prev, 1440 ), 'g1' === $p ? 0 : (int) $e[ $p . 'Day' ] );
             $e[ $p . 'Day' ] = (string) $day;
+            if ( 'g1' === $p ) {
+                $e['g1Day'] = '0';
+            }
             if ( TENREC_Frame::minutes( $e, $p ) < $prev ) {
                 $e[ $p . 'Day' ] = (string) ( $day + 1 );
             }
@@ -220,13 +258,26 @@ class TENREC_Excel_Import {
         return $e;
     }
 
-    /** Excel の時刻（シリアル値）または "H:MM" を "HH:MM" にする。読み取れなければ空 */
-    private static function to_time( $v ) {
+    /**
+     * Excel の時刻（シリアル値）または "H:MM" を [ "HH:MM", 何日後か ] にする。読み取れなければ時刻は空。
+     * 1.39（33:24）のような1以上の値は翌日以降、日付つきの値はシートの日付からの日数とする。
+     */
+    private static function to_time( $v, $ymd ) {
         if ( ( is_int( $v ) || is_float( $v ) ) && $v >= 0 ) {
-            $min = (int) round( ( $v - floor( $v ) ) * 1440 ) % 1440;
-            return sprintf( '%02d:%02d', intdiv( $min, 60 ), $min % 60 );
+            $min = (int) round( $v * 1440 );
+            $day = intdiv( $min, 1440 );
+            if ( $day > TENREC_Frame::MAX_DAY ) {
+                // 25569 = 1970-01-01 のシリアル値
+                $day -= 25569 + intdiv( gmmktime( 0, 0, 0, (int) substr( $ymd, 4, 2 ), (int) substr( $ymd, 6, 2 ), (int) substr( $ymd, 0, 4 ) ), 86400 );
+            }
+            $min %= 1440;
+        } elseif ( preg_match( '/^(\d{1,3}):([0-5]\d)(:\d{2})?$/', trim( (string) $v ), $m ) ) {
+            $day = intdiv( (int) $m[1], 24 );
+            $min = (int) $m[1] % 24 * 60 + (int) $m[2];
+        } else {
+            return array( '', 0 );
         }
-        return preg_match( '/^([01]?\d|2[0-3]):([0-5]\d)(:\d{2})?$/', trim( (string) $v ), $m ) ? sprintf( '%02d:%02d', $m[1], $m[2] ) : '';
+        return $day < 0 || $day > TENREC_Frame::MAX_DAY ? array( '', 0 ) : array( sprintf( '%02d:%02d', intdiv( $min, 60 ), $min % 60 ), $day );
     }
 
     private function exec_name( $name, &$warnings ) {

@@ -92,5 +92,24 @@ check( '時刻が違う行は補わず、違いを知らせる', array( $p['fill
 $p = TENREC_Daily::plan_import( array( array_merge( $now, array( 'base' => '札幌' ) ) ), $new );
 check( 'ほかの拠点に同じ人の行があれば追加しない', array( $p['add'], count( $p['diffs'] ) ), array( array(), 1 ) );
 
+$one = function ( $before, $after, $mid = '' ) { return parse( array( x( 1, '試験一郎', '仙台', $before, $mid, $after ) ) ); };
+check( '33:24（シリアル値）は翌日', times( $one( '05:47', 33.4 / 24 )['entries'][0] ), array( 'g1 05:47 ', 'g3 09:24 1' ) );
+check( '33:24（文字）は翌日', times( $one( '05:47', '33:24' )['entries'][0] ), array( 'g1 05:47 ', 'g3 09:24 1' ) );
+check( '24:00 は翌日の0時', times( $one( '05:47', 1.0 )['entries'][0] ), array( 'g1 05:47 ', 'g3 00:00 1' ) );
+check( '26:30 は二重に進めない', times( $one( '05:47', 26.5 / 24 )['entries'][0] ), array( 'g1 05:47 ', 'g3 02:30 1' ) );
+check( '途中点呼が翌日なら、その後の時刻だけの点呼も翌日', times( $one( '05:47', '09:24', 26.5 / 24 )['entries'][0] ), array( 'g1 05:47 ', 'g2 02:30 1', 'g3 09:24 1' ) );
+$serial = 25569 + gmmktime( 0, 0, 0, 12, 20, 2026 ) / 86400;
+check( '日付つきの時刻', times( $one( $serial + 0.25, $serial + 1.5 )['entries'][0] ), array( 'g1 06:00 ', 'g3 12:00 1' ) );
+check( '日付が合わない時刻は読まずに知らせる', array( times( $one( '06:00', $serial - 1 )['entries'][0] ), count( $one( '06:00', $serial - 1 )['warnings'] ) ), array( array( 'g1 06:00 ' ), 2 ) );
+$d = $one( 24.5 / 24, 33.4 / 24 );
+check( '乗務前が24時以降なら知らせる', count( preg_grep( '/24時以降/', $d['warnings'] ) ), 1 );
+
+$m = new ReflectionMethod( 'TENREC_Excel_Import', 'add_short_warnings' );
+$m->setAccessible( true );
+$short = function ( $days ) use ( $m ) { return array_map( function ( $d ) { return count( preg_grep( '/短い勤務/', $d['warnings'] ) ); }, $m->invoke( null, $days ) ); };
+check( '24時間超かもしれない短い勤務を知らせる', $short( array( 20261220 => $one( '05:47', '09:24' ) ) ), array( 20261220 => 1 ) );
+check( '普通の長さと、翌日と分かっている勤務は知らせない', $short( array( 20261220 => $one( '05:47', '18:00' ), 20261225 => $one( '22:00', '02:00' ) ) ), array( 20261220 => 0, 20261225 => 0 ) );
+check( '翌日、先に次の勤務を始めていれば知らせない', $short( array( 20261220 => $one( '05:47', '09:24' ), 20261221 => $one( '08:00', '18:00' ) ) ), array( 20261220 => 0, 20261221 => 0 ) );
+
 echo $failed ? "\n{$failed}件失敗\n" : "\nすべて成功\n";
 exit( $failed ? 1 : 0 );
