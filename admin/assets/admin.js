@@ -1520,13 +1520,27 @@
   async function showDay(ymd) {
     await ensureMonthLoaded(ymd.slice(0, 6));
     renderDailyView(ymd);
-    document.getElementById('month-select').value = ymd.slice(0, 4) + '-' + ymd.slice(4, 6);
+    document.getElementById('day-select').value = dayInputValue(ymd);
     // 月の一括取得から時間がたっていることがあるため、表示する日は読み直す（表示する社員の選択もここで読む）
     await refreshDay(ymd, true);
   }
-  async function loadDailyView() {
-    const v = document.getElementById('month-select').value;
-    if (v) await showDay(v.replace('-', '') + '01');
+  function dayInputValue(ymd) {
+    return ymd.slice(0, 4) + '-' + ymd.slice(4, 6) + '-' + ymd.slice(6, 8);
+  }
+  /** 日付の欄。カレンダーで選んだときはすぐに、キーボードで打つ間は待ち、Enter か欄を離れたときに移動する */
+  function initDaySelect() {
+    const inp = document.getElementById('day-select');
+    let typing = false;
+    const go = () => {
+      typing = false;
+      const ymd = inp.value.replace(/-/g, '');
+      if (!ymd || !inp.validity.valid) inp.value = dayInputValue(currentDate); // 途中までの日付では移動しない
+      else if (ymd !== currentDate) showDay(ymd);
+    };
+    inp.addEventListener('keydown', ev => { if (ev.key === 'Enter') go(); else if (ev.key !== 'Tab') typing = true; });
+    inp.addEventListener('pointerdown', () => { typing = false; });
+    inp.addEventListener('change', () => { if (!typing) go(); });
+    inp.addEventListener('blur', go);
   }
 
   function moveDay(diff) {
@@ -1758,7 +1772,7 @@ window.onload = function() {
   }
 
   async function initDailyPage() {
-    document.getElementById('btn-load-month').addEventListener('click', loadDailyView);
+    initDaySelect();
     document.getElementById('btn-prev-day').addEventListener('click', () => moveDay(-1));
     document.getElementById('btn-next-day').addEventListener('click', () => moveDay(1));
     document.getElementById('btn-print-daily').addEventListener('click', printDaily);
