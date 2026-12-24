@@ -21,9 +21,8 @@ $tenrec_readonly = '' === TENREC_Base::valid( $tenrec_base );
     <?php endif; ?>
 
     <div class="month-picker">
-        <input type="month" id="month-select" class="tenrec-month-input">
-        <button type="button" class="btn btn-primary" id="btn-load-month">📅 月を選択</button>
         <button type="button" class="btn btn-secondary" id="btn-prev-day">◀ 前日</button>
+        <input type="date" id="day-select" class="tenrec-month-input" min="2000-01-01" max="2099-12-31" aria-label="表示する日付" title="日付を選ぶと、その日を表示します">
         <button type="button" class="btn btn-secondary" id="btn-next-day">翌日 ▶</button>
         <label class="tenrec-inline-field" data-roster-only>所属
             <select id="aff-select"></select>
