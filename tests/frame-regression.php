@@ -86,6 +86,10 @@ check( '48:00は例外として残す', array( $f['length_min'], codes( $f ) ), 
 
 $f = one( row( 1, 'g1 06:00', 'g3 10:00' ), row( 1, 'g1 13:00', 'g3 17:00' ) );
 check( '同じ日の2行は最早～最遅の1枠', array( $f['start_min'], $f['end_min'], $f['rows'], codes( $f ) ), array( 360, 1020, array( 1, 2 ), array() ) );
+$f = one( row( 1, 'g1 20:00', 'g3 23:00' ), row( 1, 'g1 01:00 1', 'g3 08:00 1' ) );
+check( '0時過ぎに車両を替えても1台目の始業から', array( $f['start_min'], $f['end_min'], codes( $f ) ), array( 1200, 1920, array() ) );
+$f = one( row( 1, 'g1 01:00 1', 'g3 08:00 1' ) );
+check( '1台目の行がない翌日の乗務前は例外', codes( $f ), array( 'ROL003' ) );
 $f = one( row( 1, 'g1 06:00', 'g3 10:00', 'g4 12:00', 'g5 15:00', 'g6 20:00', 'g7 01:00 1' ) );
 check( '1行に3業務', array( $f['start_min'], $f['end_min'], codes( $f ) ), array( 360, 1500, array() ) );
 $f = one( row( 1, 'g1 06:00', 'g2 23:00', 'g3 20:00' ) );

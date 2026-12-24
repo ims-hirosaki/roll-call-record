@@ -157,9 +157,6 @@ class TENREC_Excel_Import {
                 if ( ! in_array( $method, array( '', '電話', '対面' ), true ) ) {
                     $day['warnings'][] = "{$who}：点呼方法「{$method}」は画面の選択肢にありません。";
                 }
-                if ( $date > 0 && 'before' === $kind && ! isset( $calls['before'] ) ) {
-                    $day['warnings'][] = "{$who}：乗務前の点呼時間が24時以降です。稼働日が正しいか確認してください。";
-                }
                 $timed          = $timed || '' !== $time;
                 $calls[ $kind ] = array(
                     'Method'  => $method,
@@ -227,7 +224,7 @@ class TENREC_Excel_Import {
         foreach ( self::STAFF_COLS as $field => $col ) {
             $day['staff'][ $field ] = $this->exec_name( self::text( $rows[2] ?? array(), $col ), $day['warnings'] );
         }
-        $day['entries'] = array_map( array( __CLASS__, 'set_days' ), $day['entries'] );
+        $day['entries'] = self::set_start_days( $day['entries'], $day['warnings'] );
         foreach ( TENREC_Frame::build_day( $ymd, $day['entries'] ) as $frame ) {
             foreach ( $frame['issues'] as $issue ) {
                 $day['warnings'][] = ( '' !== $frame['driver'] ? $frame['driver'] : '運転者なし' ) . '：' . $issue['message'];
@@ -237,24 +234,55 @@ class TENREC_Excel_Import {
         return $day;
     }
 
+    /**
+     * 途中で車両を替えた人は、車両ごとに行が分かれる。2台目の乗務前点呼が24時以降なら、翌日とする。
+     * 時刻だけでは翌日か当日か（行の順が逆なだけか）を決められないときは、推測せずに知らせる。
+     */
+    private static function set_start_days( $entries, &$warnings ) {
+        $first = array(); // [ 人 => 当日の乗務前点呼の時刻 ]
+        $who   = function ( $e ) {
+            return '' !== $e['empId'] ? 'e' . $e['empId'] : ( '' !== $e['driver'] ? 'n' . $e['driver'] : '' );
+        };
+        foreach ( $entries as $e ) {
+            if ( '' !== $e['g1Time'] && 0 === (int) $e['g1Day'] && '' !== $who( $e ) ) {
+                $first[ $who( $e ) ][] = $e['g1Time'];
+            }
+        }
+        $seen = array();
+        foreach ( $entries as $i => $e ) {
+            $key  = $who( $e );
+            $next = '' !== $e['g1Time'] && (int) $e['g1Day'] > 0;
+            if ( $next && ! isset( $first[ $key ] ) ) {
+                $warnings[] = ( $e['driver'] ?: '運転者なし' ) . '：乗務前の点呼時間が24時以降です。稼働日が正しいか確認してください。';
+                $next       = false;
+            } elseif ( ! $next && '' !== $key && '' !== $e['g1Time'] ) {
+                if ( isset( $seen[ $key ] ) && $e['g1Time'] < $seen[ $key ] ) {
+                    $warnings[] = "{$e['driver']}（{$e['car']}）：乗務前の点呼 {$e['g1Time']} が、前の行の {$seen[ $key ]} より早い時刻です。車両を替えた翌日の点呼なら、取り込んだ後に画面で「翌日」を選んでください。";
+                }
+                $seen[ $key ] = max( $seen[ $key ] ?? '', $e['g1Time'] );
+            }
+            $entries[ $i ] = self::set_days( $e, $next );
+        }
+        return $entries;
+    }
+
     /** 実施日を入れる。Excel の時刻に日が含まれていればそれを使い、前の点呼より早い時刻は翌日とみなす */
-    private static function set_days( $e ) {
+    private static function set_days( $e, $next = false ) {
         $prev = 0;
         foreach ( TENREC_Daily::PREFIXES as $p ) {
             if ( '' === $e[ $p . 'Time' ] ) {
                 continue;
             }
-            $day             = max( intdiv( $prev, 1440 ), 'g1' === $p ? 0 : (int) $e[ $p . 'Day' ] );
+            $day             = max( intdiv( $prev, 1440 ), 'g1' === $p && ! $next ? 0 : (int) $e[ $p . 'Day' ] );
             $e[ $p . 'Day' ] = (string) $day;
-            if ( 'g1' === $p ) {
-                $e['g1Day'] = '0';
-            }
             if ( TENREC_Frame::minutes( $e, $p ) < $prev ) {
                 $e[ $p . 'Day' ] = (string) ( $day + 1 );
             }
             $prev = TENREC_Frame::minutes( $e, $p );
         }
-        $e['g1Day'] = ''; // 1回目の点呼をした日が稼働日なので、画面でも持たない
+        if ( ! $next ) {
+            $e['g1Day'] = ''; // 1回目の点呼をした日が稼働日。2台目の行が翌日のときだけ値を持つ
+        }
         return $e;
     }
 

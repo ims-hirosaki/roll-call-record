@@ -187,6 +187,10 @@ class TENREC_Frame {
         $start = $starts ? min( $starts ) : null;
         $end   = $ends ? max( $ends ) : null;
         $len   = ( null !== $start && null !== $end && $end > $start ) ? $end - $start : null;
+        if ( null !== $start && $start >= 1440 ) {
+            // 「翌日」の乗務前点呼は、同じ人の1台目の行があるときだけ正しい（途中で車両を替えた日）
+            $issues[] = self::issue( 'ROL003', 'critical', '当日の乗務前点呼がありません。乗務前点呼の「翌日」が正しいか、稼働日が正しいかを確認してください。', $nos );
+        }
         if ( null !== $start && $end === $start ) {
             $issues[] = self::issue( 'ROL003', 'critical', '乗務前と乗務後の時刻が同じです。', $nos );
         }

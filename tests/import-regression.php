@@ -104,6 +104,13 @@ check( '日付が合わない時刻は読まずに知らせる', array( times( $
 $d = $one( 24.5 / 24, 33.4 / 24 );
 check( '乗務前が24時以降なら知らせる', count( preg_grep( '/24時以降/', $d['warnings'] ) ), 1 );
 
+$two = function ( $before ) { return parse( array( x( 1, '試験一郎', '仙台', '20:00', '', '23:00' ), x( 2, '試験一郎', '仙台', $before, '', '08:00' ) ) ); };
+$d   = $two( 25 / 24 );
+check( '車両を替えた2台目が25:00なら翌日', array( times( $d['entries'][1] ), count( preg_grep( '/24時以降|翌日の点呼なら/', $d['warnings'] ) ) ), array( array( 'g1 01:00 1', 'g3 08:00 1' ), 0 ) );
+$d = $two( '01:00' );
+check( '2台目が時刻だけなら決めずに知らせる', array( times( $d['entries'][1] ), count( preg_grep( '/翌日の点呼なら/', $d['warnings'] ) ) ), array( array( 'g1 01:00 ', 'g3 08:00 0' ), 1 ) );
+check( '2台目が後の時刻なら知らせない', count( preg_grep( '/翌日の点呼なら/', $two( '23:30' )['warnings'] ) ), 0 );
+
 $m = new ReflectionMethod( 'TENREC_Excel_Import', 'add_short_warnings' );
 $m->setAccessible( true );
 $short = function ( $days ) use ( $m ) { return array_map( function ( $d ) { return count( preg_grep( '/短い勤務/', $d['warnings'] ) ); }, $m->invoke( null, $days ) ); };
