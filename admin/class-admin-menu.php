@@ -44,6 +44,7 @@ class TENREC_Admin_Menu {
             'tenrec_roster_set_default'   => array( 'TENREC_Roster', 'ajax_set_default' ),
             'tenrec_base_change'          => array( 'TENREC_Base', 'ajax_change' ),
             'tenrec_roster_set_aff_base'  => array( 'TENREC_Roster', 'ajax_set_aff_base' ),
+            'tenrec_aff_own_staff'        => array( 'TENREC_Sheet', 'ajax_set_own_staff' ),
             'tenrec_exec_set_base'        => array( 'TENREC_Exec', 'ajax_set_base' ),
             'tenrec_exec_get_list'        => array( 'TENREC_Exec', 'ajax_get_list' ),
             'tenrec_exec_save'            => array( 'TENREC_Exec', 'ajax_save' ),
@@ -86,18 +87,29 @@ class TENREC_Admin_Menu {
     }
 
     /**
-     * 日毎点呼記録で開いている拠点。
+     * 日毎点呼記録で開いている表（所属の id）。
      *
-     * @return string|null 拠点名。'' = 全拠点（見る・印刷だけ）、null = まだ選んでいない
+     * @return int|null 0 = 全所属（見る・印刷だけ）、null = まだ選んでいない
      */
-    public static function current_base() {
-        $base = isset( $_GET['base'] ) ? sanitize_text_field( wp_unslash( $_GET['base'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-        if ( 'all' === $base ) return '';
-        return in_array( $base, array_merge( TENREC_Base::active(), TENREC_Base::retired() ), true ) ? $base : null;
+    public static function current_aff() {
+        $aff = isset( $_GET['aff'] ) ? sanitize_text_field( wp_unslash( $_GET['aff'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+        if ( 'all' === $aff ) return 0;
+        return isset( TENREC_Employee::affiliation_names()[ (int) $aff ] ) ? (int) $aff : null;
     }
 
-    public static function base_url( $base ) {
-        return add_query_arg( array( 'page' => 'tenrec', 'base' => rawurlencode( '' === $base ? 'all' : $base ) ), admin_url( 'admin.php' ) );
+    public static function aff_url( $id ) {
+        return add_query_arg( array( 'page' => 'tenrec', 'aff' => $id ? (int) $id : 'all' ), admin_url( 'admin.php' ) );
+    }
+
+    /** 画面に渡す所属の一覧。closed = 入力できない（点呼の対象にしていない・在籍者がいない） */
+    private static function js_affs() {
+        $sheets = TENREC_Sheet::all();
+        $out    = array();
+        foreach ( TENREC_Employee::affiliation_names() as $id => $name ) {
+            $s     = $sheets[ $id ] ?? array( 'label' => $name, 'base' => '', 'own' => '' );
+            $out[] = array( 'id' => (string) $id, 'name' => $name, 'label' => $s['label'], 'base' => $s['base'], 'own' => $s['own'], 'closed' => ! isset( $sheets[ $id ] ) );
+        }
+        return $out;
     }
 
     public static function enqueue_assets( $hook ) {
@@ -106,7 +118,7 @@ class TENREC_Admin_Menu {
         if ( '' === $page ) return;
 
         $def  = self::pages()[ $page ];
-        $base = 'tenrec' === $page ? self::current_base() : '';
+        $aff  = 'tenrec' === $page ? self::current_aff() : 0;
 
         wp_enqueue_style(
             'tenrec-admin',
@@ -124,13 +136,13 @@ class TENREC_Admin_Menu {
         wp_localize_script( 'tenrec-admin', 'tenrecData', array(
             'ajaxUrl' => admin_url( 'admin-ajax.php' ),
             'nonce'   => wp_create_nonce( TENREC_Ajax_Helper::NONCE_ACTION ),
-            'page'    => null === $base ? 'choose' : $def[2],
-            'base'    => (string) $base,
-            // 全拠点と廃止した拠点は、見る・印刷だけ
-            'canEdit' => TENREC_Caps::can( TENREC_Caps::EDIT ) && ( 'tenrec' !== $page || '' !== TENREC_Base::valid( (string) $base ) ),
+            'page'    => null === $aff ? 'choose' : $def[2],
+            'aff'     => $aff ? (string) $aff : '',
+            'affs'    => self::js_affs(),
+            // 全所属と、点呼の対象でない所属は、見る・印刷だけ
+            'canEdit' => TENREC_Caps::can( TENREC_Caps::EDIT ) && ( 'tenrec' !== $page || isset( TENREC_Sheet::all()[ (int) $aff ] ) ),
             'bases'   => TENREC_Base::active(),
             'retired' => TENREC_Base::retired(),
-            'baseUrl' => admin_url( 'admin.php?page=tenrec&base=' ),
             'today'   => current_time( 'Ymd' ),
         ) );
     }
@@ -143,7 +155,7 @@ class TENREC_Admin_Menu {
         if ( ! current_user_can( $def[0] ) ) {
             wp_die( '権限がありません。', '', array( 'response' => 403 ) );
         }
-        require TENREC_PLUGIN_DIR . 'admin/views/' . ( 'tenrec' === $page && null === self::current_base() ? 'choose.php' : $def[1] );
+        require TENREC_PLUGIN_DIR . 'admin/views/' . ( 'tenrec' === $page && null === self::current_aff() ? 'choose.php' : $def[1] );
     }
 }
 

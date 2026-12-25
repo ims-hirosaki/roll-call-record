@@ -8,6 +8,7 @@ class TENREC_Employee {
 
     /** @var array|null 1リクエスト内のキャッシュ */
     private static $cache = null;
+    private static $affs  = null;
 
     /**
      * 全社員（退職者を含む）。テーブルがなければ空配列。
@@ -42,18 +43,28 @@ class TENREC_Employee {
         return self::$cache;
     }
 
+    /** 社員マスタの全所属 [ id => 名前 ]（並び順） */
+    public static function affiliation_names() {
+        return array_map( function ( $a ) {
+            return $a[0];
+        }, self::affiliations() );
+    }
+
     /** 所属 [ id => [ 名前, 並び順 ] ]。テーブルがなければ空 */
     private static function affiliations() {
         global $wpdb;
+        if ( null !== self::$affs ) {
+            return self::$affs;
+        }
         $table = $wpdb->prefix . 'mst_affiliation';
         if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table ) ) ) !== $table ) {
-            return array();
+            return self::$affs = array();
         }
         $out = array();
         foreach ( (array) $wpdb->get_results( "SELECT id, name FROM {$table} ORDER BY sort_order, id", ARRAY_A ) as $i => $r ) {
             $out[ (int) $r['id'] ] = array( (string) $r['name'], $i );
         }
-        return $out;
+        return self::$affs = $out;
     }
 
     /** @return array|null */

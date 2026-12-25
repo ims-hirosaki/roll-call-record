@@ -7,7 +7,7 @@ if ( ! defined( 'ABSPATH' ) ) exit;
 class TENREC_DB_Install {
 
     /** スキーマのバージョン（テーブル構造を変えたときだけ上げる） */
-    const DB_VERSION = '1.6.0';
+    const DB_VERSION = '1.7.0';
 
     public static function install() {
         global $wpdb;
@@ -26,8 +26,8 @@ class TENREC_DB_Install {
             helper VARCHAR(100) DEFAULT '',
             helper2 VARCHAR(100) DEFAULT '',
             entries LONGTEXT NOT NULL DEFAULT '[]' COMMENT 'JSON array of entry objects',
-            staff LONGTEXT NULL COMMENT '拠点ごとの点呼執行者（JSON）',
-            done LONGTEXT NULL COMMENT '拠点ごとの入力完了と、点呼がないことを確認した社員（JSON）',
+            staff LONGTEXT NULL COMMENT '拠点ごと（分けた所属は所属ごと）の点呼執行者（JSON）',
+            done LONGTEXT NULL COMMENT '所属ごとの入力完了と、点呼がないことを確認した社員（JSON）',
             updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
             PRIMARY KEY (id),
             UNIQUE KEY ymd (ymd)
@@ -148,6 +148,11 @@ class TENREC_DB_Install {
             if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $t ) ) ) !== $t ) {
                 return;
             }
+        }
+
+        // v2.13.0：所属ごとの表。途中で失敗したら、次に管理画面を開いたときに残りを行う
+        if ( ! TENREC_Sheet::assign_all() ) {
+            return;
         }
 
         update_option( 'tenrec_db_version', self::DB_VERSION );
