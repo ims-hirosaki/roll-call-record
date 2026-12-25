@@ -1,30 +1,24 @@
 <?php
 if ( ! defined( 'ABSPATH' ) ) exit;
 
-$tenrec_base     = (string) TENREC_Admin_Menu::current_base();
-$tenrec_readonly = '' === TENREC_Base::valid( $tenrec_base );
+$tenrec_aff      = (int) TENREC_Admin_Menu::current_aff();
+$tenrec_sheet    = TENREC_Sheet::all()[ $tenrec_aff ] ?? null;
+$tenrec_readonly = ! $tenrec_sheet;
+$tenrec_name     = $tenrec_sheet ? $tenrec_sheet['label'] : ( $tenrec_aff ? TENREC_Sheet::name( $tenrec_aff ) : '全所属' );
 ?>
 <div class="wrap tenrec-wrap" id="tenrec-daily-page">
     <div class="tenrec-page-header">
         <h1 class="tenrec-page-title">📋 日毎点呼記録
-            <span class="base-badge"><?php echo esc_html( ( '' === $tenrec_base ? '全拠点' : $tenrec_base . ( $tenrec_readonly ? '【廃止】' : '' ) ) . ( $tenrec_readonly ? '（見る・印刷だけ）' : '' ) ); ?></span>
-            <a class="btn btn-secondary btn-sm" id="btn-change-base" href="<?php echo esc_url( admin_url( 'admin.php?page=tenrec' ) ); ?>">拠点を変える</a></h1>
+            <span class="base-badge"><?php echo esc_html( $tenrec_name . ( $tenrec_readonly ? '（見る・印刷だけ）' : '' ) ); ?></span>
+            <a class="btn btn-secondary btn-sm" id="btn-change-aff" href="<?php echo esc_url( admin_url( 'admin.php?page=tenrec' ) ); ?>">所属を変える</a></h1>
         <div class="tenrec-today" id="tenrec-today"></div>
     </div>
-
-    <?php if ( '' === $tenrec_base && TENREC_Base::retired() ) : ?>
-        <p>廃止した拠点の記録：
-            <?php foreach ( TENREC_Base::retired() as $tenrec_name ) : ?>
-                <a href="<?php echo esc_url( TENREC_Admin_Menu::base_url( $tenrec_name ) ); ?>"><?php echo esc_html( $tenrec_name ); ?></a>
-            <?php endforeach; ?>
-        </p>
-    <?php endif; ?>
 
     <div class="month-picker">
         <button type="button" class="btn btn-secondary" id="btn-prev-day">◀ 前日</button>
         <input type="date" id="day-select" class="tenrec-month-input" min="2000-01-01" max="2099-12-31" aria-label="表示する日付" title="日付を選ぶと、その日を表示します">
         <button type="button" class="btn btn-secondary" id="btn-next-day">翌日 ▶</button>
-        <label class="tenrec-inline-field" data-roster-only>所属
+        <label class="tenrec-inline-field" data-roster-only<?php echo $tenrec_aff ? ' hidden' : ''; ?>>所属
             <select id="aff-select"></select>
         </label>
         <label class="tenrec-inline-field" data-roster-only<?php echo $tenrec_readonly ? ' hidden' : ''; ?>>表示
@@ -50,8 +44,8 @@ $tenrec_readonly = '' === TENREC_Base::valid( $tenrec_base );
 
     <?php if ( TENREC_Caps::can( TENREC_Caps::EDIT ) && ! $tenrec_readonly ) : ?>
     <div class="card card-csv" id="import-panel" hidden>
-        <div class="card-title card-title-csv">📥 点呼記録簿Excelの取込（<?php echo esc_html( $tenrec_base ); ?>）</div>
-        <div class="alert alert-info">すべての行を「<?php echo esc_html( $tenrec_base ); ?>」の記録として取り込みます。登録済みの値は変えず、ない行の追加と空欄の補完だけを行います。「登録」を押すまで保存しません。</div>
+        <div class="card-title card-title-csv">📥 点呼記録簿Excelの取込（<?php echo esc_html( $tenrec_name ); ?>）</div>
+        <div class="alert alert-info">すべての行を「<?php echo esc_html( $tenrec_name ); ?>」の記録として取り込みます。登録済みの値は変えず、ない行の追加と空欄の補完だけを行います。「登録」を押すまで保存しません。</div>
         <div class="csv-buttons">
             <label class="btn btn-primary btn-file">📂 Excelファイルを選択<input type="file" id="import-file" accept=".xlsx,.xlsm"></label>
             <button type="button" class="btn btn-secondary" id="btn-import-close">閉じる</button>

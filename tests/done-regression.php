@@ -53,13 +53,15 @@ class Fake_WPDB {
     }
 }
 $wpdb = new Fake_WPDB();
-foreach ( array( 'employee', 'history', 'daily', 'frame', 'base', 'roster' ) as $f ) require __DIR__ . "/../includes/class-{$f}.php";
+foreach ( array( 'employee', 'history', 'daily', 'frame', 'base', 'roster', 'sheet' ) as $f ) require __DIR__ . "/../includes/class-{$f}.php";
 
 function put( $ymd, $rows, $done = '' ) {
     global $wpdb;
     $wpdb->daily[ $ymd ] = array( 'ymd' => $ymd, 'supervisor' => '', 'manager' => '', 'manager2' => '', 'helper' => '', 'helper2' => '', 'entries' => json_encode( $rows ), 'staff' => '', 'done' => $done, 'updated_at' => '' );
 }
 function row( $id, $name, $time = '08:00' ) { return array( 'rid' => "e$id", 'empId' => (string) $id, 'driver' => $name, 'base' => '本社', 'g1Time' => $time ); }
+$HQ = array( 'id' => 1, 'name' => '本社', 'label' => '本社', 'base' => '本社', 'own' => '', 'count' => 2 );
+$SP = array( 'id' => 2, 'name' => '札幌', 'label' => '札幌', 'base' => '札幌', 'own' => '', 'count' => 1 );
 function ids( $state ) { return array_column( $state['absent'], 'id' ); }
 function code( $r ) { return is_wp_error( $r ) ? $r->get_error_code() : 'ok'; }
 
@@ -72,24 +74,24 @@ function check( $label, $actual, $expected ) {
 }
 
 put( '20261223', array( row( 1, '試験 一郎' ) ) );
-$s = TENREC_Daily::done_state( '20261223', '本社' );
-check( 'まだ完了でない。ほかの拠点と、以前の退職者は数えない', array( $s['done'], ids( $s ) ), array( null, array( 2 ) ) );
+$s = TENREC_Daily::done_state( '20261223', $HQ );
+check( 'まだ完了でない。ほかの所属と、以前の退職者は数えない', array( $s['done'], ids( $s ) ), array( null, array( 2 ) ) );
 put( '20261205', array( row( 4, '退職 今月' ) ) );
-check( 'その月に点呼がある退職者は、確認の対象に入れる', ids( TENREC_Daily::done_state( '20261223', '本社' ) ), array( 2, 4 ) );
+check( 'その月に点呼がある退職者は、確認の対象に入れる', ids( TENREC_Daily::done_state( '20261223', $HQ ) ), array( 2, 4 ) );
 put( '20261222', array( row( 1, '試験 一郎' ), row( 2, '試験 二郎', '' ), array( 'driver' => '社外 太郎', 'base' => '本社', 'g1Time' => '08:00' ), array( 'driver' => '社外 次郎', 'base' => '札幌', 'g1Time' => '08:00' ) ) );
-$s = TENREC_Daily::done_state( '20261222', '本社' );
+$s = TENREC_Daily::done_state( '20261222', $HQ );
 check( '時刻のない行は点呼とみなさない。運転者が決まらない点呼を数える', array( ids( $s ), $s['unresolved'] ), array( array( 2, 4 ), 1 ) );
 
-check( '確認した人が今の記録と違えば登録しない', code( TENREC_Daily::set_done( '20261223', '本社', array( 2 ) ) ), 'changed' );
-check( '当日は完了にできない', code( TENREC_Daily::set_done( '20261224', '本社', array( 1, 2, 4 ) ) ), 'not_past' );
-check( '完了にする', code( TENREC_Daily::set_done( '20261223', '本社', array( 4, 2 ) ) ), 'ok' );
+check( '確認した人が今の記録と違えば登録しない', code( TENREC_Daily::set_done( '20261223', $HQ, array( 2 ) ) ), 'changed' );
+check( '当日は完了にできない', code( TENREC_Daily::set_done( '20261224', $HQ, array( 1, 2, 4 ) ) ), 'not_past' );
+check( '完了にする', code( TENREC_Daily::set_done( '20261223', $HQ, array( 4, 2 ) ) ), 'ok' );
 $day = TENREC_Daily::get_one( '20261223' );
-check( '確認した人と、点呼の記録が残る', array( $day['done']['本社']['absent'], $day['done']['本社']['by'], count( $day['entries'] ), end( $wpdb->history )['action'] ), array( array( 2, 4 ), '架空 担当', 1, 'day_done' ) );
-check( 'ほかの拠点は完了にならない', TENREC_Daily::done_state( '20261223', '札幌' )['done'], null );
+check( '確認した人と、点呼の記録が残る', array( $day['done']['a1']['absent'], $day['done']['a1']['by'], count( $day['entries'] ), end( $wpdb->history )['action'] ), array( array( 2, 4 ), '架空 担当', 1, 'day_done' ) );
+check( 'ほかの所属は完了にならない', TENREC_Daily::done_state( '20261223', $SP )['done'], null );
 put( '20261223', array(), $wpdb->daily['20261223']['done'] );
-$s = TENREC_Daily::done_state( '20261223', '本社' );
+$s = TENREC_Daily::done_state( '20261223', $HQ );
 check( '完了の後で点呼を消した人は、確認済みにならない', array_column( $s['absent'], 'confirmed', 'id' ), array( 1 => false, 2 => true, 4 => true ) );
-check( '取り消す', array( code( TENREC_Daily::unset_done( '20261223', '本社' ) ), TENREC_Daily::done_state( '20261223', '本社' )['done'], end( $wpdb->history )['action'] ), array( 'ok', null, 'day_undone' ) );
+check( '取り消す', array( code( TENREC_Daily::unset_done( '20261223', $HQ ) ), TENREC_Daily::done_state( '20261223', $HQ )['done'], end( $wpdb->history )['action'] ), array( 'ok', null, 'day_undone' ) );
 
 echo $failed ? "\n{$failed}件失敗\n" : "\nすべて成功\n";
 exit( $failed ? 1 : 0 );

@@ -5,8 +5,8 @@ if ( ! defined( 'ABSPATH' ) ) exit;
  * 日毎点呼記録に最初から並べる社員の一覧（いつもの車番・表示する社員の選択）
  *
  * 車番と氏名の対応は「車両・運転者マスタ」の乗務員から取る。
- * 社員の拠点は所属で決まる（どの所属がどの拠点かは、マスタ管理で設定する）。
- * 表示する社員の選択は、同じ拠点を開いている全員に効く。
+ * 表は所属ごと（TENREC_Sheet）。所属の拠点（執行者と車両をまとめる単位）は、マスタ管理で設定する。
+ * 表示する社員の選択は、同じ所属を開いている全員に効く。
  * 一覧は画面の表示用。入力するまで wp_tenrec_daily には書き込まない
  * （勤怠管理は、点呼記録に運転者名があるだけで出勤とみなすため）。
  */
@@ -130,7 +130,10 @@ class TENREC_Roster {
             $cars[] = array( 'label' => $c['label'], 'empId' => $id, 'base' => '' === $base && $id ? $people[ $id ]['base'] : $base );
         }
 
-        return array( 'people' => (object) $people, 'cars' => $cars, 'affs' => self::affiliations() );
+        $own = array_filter( array_column( TENREC_Sheet::all(), 'own', 'id' ) );
+        return array( 'people' => (object) $people, 'cars' => $cars, 'affs' => array_map( function ( $a ) use ( $own ) {
+            return $a + array( 'own' => $own[ $a['id'] ] ?? '' );
+        }, self::affiliations() ) );
     }
 
     // ── 表示する社員の選択 ───────────────────────────────
@@ -205,7 +208,7 @@ class TENREC_Roster {
         wp_send_json_success( self::hidden( $ymd ) );
     }
 
-    /** 毎日の初期設定を保存する。受け取った人だけを変える（ほかの拠点の設定を消さないため） */
+    /** 毎日の初期設定を保存する。受け取った人だけを変える（ほかの所属の設定を消さないため） */
     public static function ajax_set_default() {
         TENREC_Ajax_Helper::verify( TENREC_Caps::cap( TENREC_Caps::EDIT ) );
         $hide = self::ids_param( 'hide' );

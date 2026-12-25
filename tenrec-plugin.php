@@ -2,7 +2,7 @@
 /**
  * Plugin Name: 点呼記録システム
  * Description: 有限会社たんぽぽ運送 — 点呼記録・日常点検表・執行者／車両マスタの管理
- * Version:     2.12.0
+ * Version:     2.13.0
  * Author:      たんぽぽ運送システム
  * Text Domain: tenrec
  *
@@ -14,7 +14,7 @@
 if ( ! defined( 'ABSPATH' ) ) exit;
 
 // ── 定数 ─────────────────────────────────────────────
-define( 'TENREC_VERSION',    '2.12.0' );
+define( 'TENREC_VERSION',    '2.13.0' );
 define( 'TENREC_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'TENREC_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 
@@ -40,6 +40,7 @@ require_once TENREC_PLUGIN_DIR . 'includes/class-vehicle.php';
 require_once TENREC_PLUGIN_DIR . 'includes/class-vehicle-type.php';
 require_once TENREC_PLUGIN_DIR . 'includes/class-base.php';
 require_once TENREC_PLUGIN_DIR . 'includes/class-roster.php';
+require_once TENREC_PLUGIN_DIR . 'includes/class-sheet.php';
 require_once TENREC_PLUGIN_DIR . 'includes/class-xlsx-reader.php';
 require_once TENREC_PLUGIN_DIR . 'includes/class-excel-import.php';
 require_once TENREC_PLUGIN_DIR . 'admin/class-admin-menu.php';
@@ -72,10 +73,23 @@ function tenrec_get_work_frames( $from, $to, $employee_id = null ) {
  *
  * @param string $from 稼働日 YYYYMMDD
  * @param string $to   稼働日 YYYYMMDD
- * @return array [ 'YYYYMMDD' => [ 拠点名 => [ at, by, absent => [ wp_emp_master.id, ... ] ] ] ]
+ * @return array [ 'YYYYMMDD' => [ 表のキー（tenrec_get_sheets()。v2.12.0 以前は拠点名） => [ at, by, absent => [ wp_emp_master.id, ... ] ] ] ]
  */
 function tenrec_get_done_days( $from, $to ) {
     return array_filter( array_map( function ( $day ) {
         return $day['done'];
     }, TENREC_Daily::get_range( $from, $to ) ) );
+}
+
+/**
+ * 【公開関数】点呼記録の表（所属1つにつき1枚）。v2.13.0 で追加。
+ *
+ * @return array [ 表のキー（'a' + 所属の id。行の affId と対応） => 所属名 ]
+ */
+function tenrec_get_sheets() {
+    $out = array();
+    foreach ( TENREC_Sheet::all() as $id => $s ) {
+        $out[ TENREC_Sheet::key( $id ) ] = $s['name'];
+    }
+    return $out;
 }

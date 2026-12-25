@@ -1,5 +1,5 @@
 === 点呼記録システム ===
-Version: 2.12.0
+Version: 2.13.0
 
 == 概要 ==
 日毎の点呼記録簿・リスト集計・日常点検表・マスタ（執行者／車両）を管理する WordPress 管理画面プラグイン。
@@ -58,6 +58,17 @@ v2.11.0 で、日毎点呼記録の「月を選択」を日付の欄に替え、
 v2.12.0 で、途中で車両を替えた人の2台目の行に、最初の乗務前点呼の「翌日」を付けた。
   ・同じ人の行が2つ以上あるときだけ選べる（g1Day）。1台目より早い時刻を入れると、当日か翌日かを確認する
   ・Excel取込：25:00 のような時刻は翌日にする。時刻だけで決められないときは、取込前に知らせる
+
+v2.13.0 で、点呼記録の表を、拠点ごとから所属ごと（社員マスタの所属1つにつき1枚）に変えた。v2.6.0～v2.10.0 の説明の「拠点ごと」のうち、入力・印刷・入力完了・取込はこれで置き換わる。
+  ・admin.php?page=tenrec で所属を選ぶ。&aff=所属の id で直接開ける。&aff=all は全所属（見る・印刷だけ）
+  ・行の affId は、どの所属の表に書いた行か（運転者の所属とは限らない）。base（拠点）は affId からサーバーが決める
+  ・マスタ管理で「点呼の対象にしない」にした所属は、最初の画面に出ない。その所属の人が応援で乗務する日は、乗務する所属の表に行を追加する
+  ・点呼執行者は同じ拠点の所属で共通。マスタ管理で「この所属だけ別」にすると、その日から所属ごとに保存する（option: tenrec_aff_own_staff、staff のキーは a＋所属の id）
+    執行者マスタも、全拠点・拠点・所属だけの3通りで登録できる（所属を決めた行を優先する。CSVでは「所属:所属名」）
+  ・入力完了（done）のキーは a＋所属の id
+  ・Excel取込：社員の過半数がほかの所属のブックは、取り込まずに知らせる
+  ・以前の記録は、DBの更新時に所属へ割り当てる（TENREC_Sheet::assign_all）。Excel取込の行はブックの社員の過半数の所属、ほかは運転者の所属。
+    決まらない行は、同じ拠点のすべての表に出し、「所属の表」の欄で選んでもらう。点呼の内容と更新日時は変えない
   ・1台目の行がないのに翌日になっている乗務前点呼は、重大な確認事項（ROL003）として出す
 
 == 更新時の注意 ==
@@ -87,6 +98,7 @@ roll-call-record/
 │   ├── class-exec.php             ← 執行者マスタ（wp_tenrec_execs）
 │   ├── class-vehicle.php          ← 車両マスタ（wp_tenrec_vehicles）・社員マスタ照会
 │   ├── class-base.php             ← 拠点の追加・廃止
+│   ├── class-sheet.php            ← 所属ごとの表・点呼執行者の共通／別・以前の記録の割り当て
 │   ├── class-excel-import.php    ← 点呼記録簿Excelの取込
 │   ├── class-xlsx-reader.php     ← xlsx / xlsm の読み取り
 │   ├── class-roster.php           ← いつもの車番・表示する社員の選択
@@ -102,6 +114,7 @@ roll-call-record/
 │       ├── admin.js
 │       └── admin.css
 ├── tests/frame-regression.php     ← 勤務枠の回帰テスト（php tests/frame-regression.php）
+├── tests/sheet-regression.php     ← 所属ごとの表の回帰テスト（php tests/sheet-regression.php）
 ├── tests/import-regression.php    ← Excel取込の回帰テスト（php tests/import-regression.php）
 ├── tests/exec-pick-regression.js   ← 執行者の自動入力の回帰テスト（node tests/exec-pick-regression.js）
 ├── tests/time-day-regression.js    ← 時刻を直したときの当日・翌日の回帰テスト（node tests/time-day-regression.js）
@@ -125,9 +138,9 @@ roll-call-record/
   tenrec_daily_save_row / tenrec_daily_save_staff / tenrec_daily_delete_row
   tenrec_daily_clear / tenrec_daily_copy_prev / tenrec_daily_restore
   （tenrec_daily_save / tenrec_daily_delete は v2.1 以前の画面用。常にエラーを返す）
-  tenrec_import_preview（base, file, untimed）/ tenrec_import_run（同左＋days）
+  tenrec_import_preview（aff, file, untimed）/ tenrec_import_run（同左＋days）
   tenrec_roster_select（ymd, hide, show）/ tenrec_roster_set_default（hide, show）/ tenrec_roster_set_aff_base（aff, base）
-  tenrec_base_change（op, name）/ tenrec_exec_set_base（id, base）
+  tenrec_base_change（op, name）/ tenrec_exec_set_base（id, base）/ tenrec_aff_own_staff（aff, own）
   tenrec_exec_save / tenrec_exec_delete / tenrec_exec_bulk（items, commit。commit=1 で登録、なければ確認だけ）
   tenrec_vehicle_save / tenrec_vehicle_delete / tenrec_vehicle_bulk（CSV 取込）
   tenrec_lookup_employee（社員コード → 氏名・電話）

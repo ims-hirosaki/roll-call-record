@@ -36,18 +36,18 @@ class TENREC_Excel_Import {
         array( 'before' => 'g6', 'after' => 'g7' ),
     );
 
-    private $base;
+    private $sheet;
     private $execs      = array(); // [ 空白を除いた氏名 => マスタの氏名 ]
     private $cars       = array(); // [ 照合用の番号 => [ 車番の表記 => 社員id ] ]
     private $excel_cars = array(); // [ 照合用の番号 => Excel 側の車番の表記 ]
 
     /**
-     * @param string $base  取り込む先の拠点
+     * @param array  $sheet 取り込む先の表（TENREC_Sheet::all() の1件）
      * @param array  $execs TENREC_Exec::get_list()
      * @param array  $cars  TENREC_Roster::get()['cars']
      */
-    public function __construct( $base, $execs, $cars ) {
-        $this->base = $base;
+    public function __construct( $sheet, $execs, $cars ) {
+        $this->sheet = $sheet;
         foreach ( $execs as $e ) {
             $this->execs[ TENREC_Employee::normalize_name( $e['name'] ) ] = $e['name'];
         }
@@ -194,14 +194,14 @@ class TENREC_Excel_Import {
                 $e['driver']  = $emp ? $emp['name'] : $name;
                 $e['empId']   = $emp ? (string) $emp['id'] : '';
                 $e['empCode'] = $emp ? $emp['code'] : '';
-                $e['base']    = $this->base;
+                $e['base']    = $this->sheet['base'];
+                $e['affId']   = (string) $this->sheet['id'];
 
                 $day['entries'][] = $e;
                 $day['sources'][] = array();
                 $open[ $key ]     = array( count( $day['entries'] ) - 1, 0 );
-                $emp_base         = $emp ? TENREC_Roster::base_of( $emp ) : '';
-                if ( '' !== $emp_base && $emp_base !== $this->base ) {
-                    $day['warnings'][] = "{$name}は「{$emp_base}」の社員です。";
+                if ( $emp && $emp['affId'] !== $this->sheet['id'] ) {
+                    $day['warnings'][] = "{$name}は「" . ( '' !== $emp['aff'] ? $emp['aff'] : '未所属' ) . '」の社員です。';
                 }
             }
 
@@ -353,19 +353,40 @@ class TENREC_Excel_Import {
         return implode( '　', array( $e['driver'] ?: '運転者なし', $e['car'], $e['dest'], implode( ' → ', $times ) ?: '時間なし' ) );
     }
 
+    /** ブックは所属ごとに分かれている。開いている表と違う所属のブックらしければ、その所属名 */
+    private static function other_sheet( $days, $sheet ) {
+        $affs = array();
+        foreach ( $days as $d ) {
+            foreach ( $d['entries'] as $e ) {
+                $emp = '' !== $e['empId'] ? TENREC_Employee::find( $e['empId'] ) : null;
+                if ( $emp ) {
+                    $affs[ $emp['id'] ] = $emp['affId'];
+                }
+            }
+        }
+        $sheets = TENREC_Sheet::all();
+        $id     = $affs ? TENREC_Sheet::majority( $affs, $sheets ) : 0;
+        return $id && $id !== $sheet['id'] ? $sheets[ $id ]['name'] : '';
+    }
+
     /** 送られたファイルを読む。問題があればエラーを返して終了する */
-    private static function parse_upload( $base ) {
+    private static function parse_upload( $sheet ) {
         $file = $_FILES['file'] ?? null; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
         if ( ! $file || UPLOAD_ERR_OK !== $file['error'] || ! is_uploaded_file( $file['tmp_name'] ) ) {
             wp_send_json_error( array( 'message' => 'ファイルを受け取れませんでした。ファイルが大きすぎないか確認してください。' ) );
         }
         try {
             $roster = TENREC_Roster::get();
-            $execs  = array_filter( TENREC_Exec::get_list(), function ( $e ) use ( $base ) {
-                return '' === $e['base'] || $base === $e['base'];
+            $execs  = array_filter( TENREC_Exec::get_list(), function ( $e ) use ( $sheet ) {
+                return in_array( $e['base'], array( '', $sheet['base'], TENREC_Sheet::key( $sheet['id'] ) ), true );
             } );
-            $import = new self( $base, $execs, $roster['cars'] );
-            return $import->parse( $file['tmp_name'], '1' === TENREC_Ajax_Helper::text_param( 'untimed' ) );
+            $import = new self( $sheet, $execs, $roster['cars'] );
+            $days   = $import->parse( $file['tmp_name'], '1' === TENREC_Ajax_Helper::text_param( 'untimed' ) );
+            $other  = self::other_sheet( $days, $sheet );
+            if ( '' !== $other ) {
+                throw new RuntimeException( "このファイルの社員は、半分より多くが「{$other}」の所属です。「{$other}」の表を開いて取り込んでください。" );
+            }
+            return $days;
         } catch ( RuntimeException $e ) {
             wp_send_json_error( array( 'message' => $e->getMessage() ) );
         }
@@ -374,12 +395,15 @@ class TENREC_Excel_Import {
     /** 読み取った内容と、登録済みの記録との差分を返す（保存しない） */
     public static function ajax_preview() {
         TENREC_Ajax_Helper::verify( TENREC_Caps::cap( TENREC_Caps::EDIT ) );
-        $base  = TENREC_Daily::base_param();
-        $days  = self::parse_upload( $base );
+        $sheet = TENREC_Sheet::param();
+        $days  = self::parse_upload( $sheet );
         $saved = TENREC_Daily::get_range( (string) min( array_keys( $days ) ), (string) max( array_keys( $days ) ) );
         $out   = array();
         foreach ( $days as $ymd => $d ) {
             $plan  = TENREC_Daily::plan_import( $saved[ $ymd ]['entries'] ?? array(), $d['entries'] );
+            foreach ( $d['entries'] ? TENREC_Daily::staff_diffs( $saved[ $ymd ] ?? null, (string) $ymd, $sheet, $d['staff'] ) : array() as $f => $now ) {
+                $plan['diffs'][] = array( 'driver' => '点呼執行者', 'field' => $f, 'now' => $now, 'excel' => $d['staff'][ $f ] );
+            }
             $out[] = array(
                 'ymd'      => (string) $ymd,
                 'added'    => array_map( function ( $i ) use ( $d ) {
@@ -398,13 +422,13 @@ class TENREC_Excel_Import {
     /** 選んだ日を保存する。画面から送られた値は使わず、ファイルを読み直す */
     public static function ajax_run() {
         TENREC_Ajax_Helper::verify( TENREC_Caps::cap( TENREC_Caps::EDIT ) );
-        $base   = TENREC_Daily::base_param();
-        $days   = self::parse_upload( $base );
+        $sheet  = TENREC_Sheet::param();
+        $days   = self::parse_upload( $sheet );
         $file   = mb_substr( sanitize_text_field( wp_unslash( $_FILES['file']['name'] ) ), 0, 150 );
         $saved  = array();
         $failed = array();
         foreach ( array_unique( array_map( 'strval', TENREC_Ajax_Helper::json_param( 'days' ) ) ) as $ymd ) {
-            $result = isset( $days[ $ymd ] ) ? TENREC_Daily::import_day( $ymd, $base, $days[ $ymd ], $file ) : new WP_Error( 'sheet', 'シートがありません。' );
+            $result = isset( $days[ $ymd ] ) ? TENREC_Daily::import_day( $ymd, $sheet, $days[ $ymd ], $file ) : new WP_Error( 'sheet', 'シートがありません。' );
             if ( is_wp_error( $result ) ) {
                 $failed[] = array( 'ymd' => $ymd, 'message' => $result->get_error_message() );
             } else {

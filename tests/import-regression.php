@@ -18,18 +18,19 @@ class Fake_WPDB {
     private $args  = array();
     public function esc_like( $s ) { return $s; }
     public function prepare( $sql, ...$args ) { $this->args = $args; return $sql; }
-    public function get_var( $sql ) { return 'wp_emp_master' === $this->args[0] ? $this->args[0] : null; }
+    public function get_var( $sql ) { return $this->args[0]; }
     public function get_results( $sql, $mode ) {
+        if ( strpos( $sql, 'mst_affiliation' ) ) return array( array( 'id' => 1, 'name' => '本社 長距離' ), array( 'id' => 2, 'name' => '本社 地場' ) );
         $rows = array();
         foreach ( array( 1 => '試験 一郎', 2 => '試験 二郎', 3 => '同名 太郎', 4 => '同名　太郎' ) as $id => $name ) {
-            $rows[] = array( 'id' => $id, 'employee_code' => sprintf( '%03d', $id ), 'crew_code' => '1' . $id, 'name' => $name, 'is_active' => 1 );
+            $rows[] = array( 'id' => $id, 'employee_code' => sprintf( '%03d', $id ), 'crew_code' => '1' . $id, 'name' => $name, 'is_active' => 1, 'affiliation_id' => 2 === $id ? 2 : 1 );
         }
         return $rows;
     }
 }
 $wpdb = new Fake_WPDB();
 
-foreach ( array( 'employee', 'daily', 'frame', 'base', 'roster', 'excel-import' ) as $f ) {
+foreach ( array( 'employee', 'daily', 'frame', 'base', 'roster', 'sheet', 'excel-import' ) as $f ) {
     require __DIR__ . "/../includes/class-{$f}.php";
 }
 
@@ -50,7 +51,7 @@ function parse( $rows, $untimed = false ) {
     foreach ( $rows as $i => $r ) $sheet[ 7 + $i ] = $r;
     $sheet[90] = array( 'A' => '注1：欄外' );
     $sheet[91] = x( 1, '試験一郎', '欄外', '06:00' );
-    $import = new TENREC_Excel_Import( '本社', array( array( 'name' => '執行花子' ) ), array(
+    $import = new TENREC_Excel_Import( TENREC_Sheet::all()[1], array( array( 'name' => '執行花子' ) ), array(
         array( 'label' => '青森 100 あ 1', 'empId' => 1 ), array( 'label' => '青森 100 い 2', 'empId' => 2 ),
         array( 'label' => '青森 100 う 7', 'empId' => 0 ), array( 'label' => '札幌 100 え 7', 'empId' => 0 ),
     ) );
@@ -69,7 +70,7 @@ check( '同じ人・車番の運行を1行にまとめ、翌日を付ける', ti
 check( '途中点呼', times( $d['entries'][1] ), array( 'g1 08:00 ', 'g2 12:00 0', 'g3 03:00 1' ) );
 check( '社員マスタ・車番・行き先', array( $d['entries'][0]['driver'], $d['entries'][0]['empId'], $d['entries'][0]['car'], $d['entries'][0]['dest'] ), array( '試験 一郎', '1', '青森 100 あ 1', '仙台／多摩' ) );
 check( '元の行番号', $d['sources'], array( array( 7, 8 ), array( 9 ) ) );
-check( '執行者は空白を無視して照合し、警告なし', array( $d['staff']['supervisor'], $d['warnings'] ), array( '執行花子', array() ) );
+check( '執行者は空白を無視して照合する。ほかの所属の社員は知らせる', array( $d['staff']['supervisor'], $d['warnings'] ), array( '執行花子', array( '試験二郎は「本社 地場」の社員です。' ) ) );
 
 $t = x( 1, '試験一郎', '仙台', '06:00', '', '07:00' );
 check( '4運行目は別の行', count( parse( array( $t, $t, $t, $t ) )['entries'] ), 2 );
@@ -89,8 +90,16 @@ $p    = TENREC_Daily::plan_import( array( $half ), $new );
 check( '空欄を補う', $p['fill']['e1']['values'], array( 'g3Method' => '対面', 'g3Kakunin' => '〇', 'g3Time' => '03:00', 'g3Day' => '1' ) );
 $p = TENREC_Daily::plan_import( array( array_merge( $half, array( 'g1Time' => '02:00' ) ) ), $new );
 check( '時刻が違う行は補わず、違いを知らせる', array( $p['fill'], array_column( $p['diffs'], 'field' ) ), array( array(), array( 'g1Time' ) ) );
-$p = TENREC_Daily::plan_import( array( array_merge( $now, array( 'base' => '札幌' ) ) ), $new );
-check( 'ほかの拠点に同じ人の行があれば追加しない', array( $p['add'], count( $p['diffs'] ) ), array( array(), 1 ) );
+$p = TENREC_Daily::plan_import( array( array_merge( $now, array( 'affId' => '2' ) ) ), $new );
+check( 'ほかの所属の表に同じ人の行があれば追加せず、その所属を知らせる', array( $p['add'], $p['diffs'] ), array( array(), array( array( 'driver' => '試験 一郎', 'field' => 'affId', 'now' => '2', 'excel' => '1' ) ) ) );
+
+$p = TENREC_Daily::plan_import( array( array_merge( $now, array( 'affId' => '', 'base' => '' ) ) ), $new );
+check( '所属のない行には所属と拠点を補う', $p['fill']['e1']['values'], array( 'affId' => '1', 'base' => '本社' ) );
+$m = new ReflectionMethod( 'TENREC_Excel_Import', 'other_sheet' );
+$m->setAccessible( true );
+$book = function ( ...$ids ) { return array( array( 'entries' => array_map( function ( $id ) { return array( 'empId' => (string) $id ); }, $ids ) ) ); };
+$s = TENREC_Sheet::all();
+check( '違う所属のブックを見分ける。応援の人が混ざっていても止めない', array( $m->invoke( null, $book( 1, 3 ), $s[2] ), $m->invoke( null, $book( 1, 3, 2 ), $s[1] ), $m->invoke( null, $book( 1, 2 ), $s[2] ), $m->invoke( null, $book( '' ), $s[2] ) ), array( '本社 長距離', '', '', '' ) );
 
 $one = function ( $before, $after, $mid = '' ) { return parse( array( x( 1, '試験一郎', '仙台', $before, $mid, $after ) ) ); };
 check( '33:24（シリアル値）は翌日', times( $one( '05:47', 33.4 / 24 )['entries'][0] ), array( 'g1 05:47 ', 'g3 09:24 1' ) );

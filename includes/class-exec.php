@@ -58,13 +58,27 @@ class TENREC_Exec {
     }
 
     /**
+     * 担当の選択肢 [ CSV での書き方 => 保存する値 ]。拠点か、所属（「所属:名前」と書く。拠点と同じ名前の所属があるため）
+     */
+    private static function targets() {
+        $out = array();
+        foreach ( TENREC_Base::active() as $base ) {
+            $out[ $base ] = $base;
+        }
+        foreach ( TENREC_Sheet::all() as $id => $s ) {
+            $out[ '所属:' . $s['name'] ] = TENREC_Sheet::key( $id );
+        }
+        return $out;
+    }
+
+    /**
      * CSV の各行を調べて、登録するかどうかを決める（登録はしない）。
      * 登録済みの行は変えない。曜日区分・時刻・拠点が読めない行は、推測で直さずエラーにする
      * （空や誤りのまま入れると、点呼画面で全時間帯の執行者として選ばれてしまうため）。
      *
      * @param array $items    [ [ name, day, start, end, base ], ... ]　base がない行は、拠点の列がない CSV
      * @param array $existing get_list() の結果
-     * @param array $bases    使っている拠点
+     * @param array $bases    担当の選択肢（targets()）
      * @return array [ [ name, day, start, end, base, status: new|same|error, note ], ... ]
      */
     public static function plan_bulk( $items, $existing, $bases ) {
@@ -91,7 +105,8 @@ class TENREC_Exec {
             $day    = self::csv_day( $get( 'day' ) );
             $start  = self::csv_time( $get( 'start' ) );
             $end    = self::csv_time( $get( 'end' ) );
-            $base   = '全拠点' === $get( 'base' ) ? '' : $get( 'base' );
+            $base   = '全拠点' === $get( 'base' ) ? '' : str_replace( '：', ':', $get( 'base' ) );
+            $base   = $bases[ $base ] ?? $base;
             $errors = array();
             if ( '' === TENREC_Employee::normalize_name( $name ) ) {
                 $errors[] = '名前がありません';
@@ -109,7 +124,7 @@ class TENREC_Exec {
                 $errors[] = '終了時刻が開始時刻より前です。翌日まで続く場合は、翌日の 7:59 を 31:59 のように入力してください';
             }
             if ( '' !== $base && ! in_array( $base, $bases, true ) ) {
-                $errors[] = "拠点「{$base}」は登録がありません";
+                $errors[] = "拠点（所属）「{$base}」は登録がありません";
             }
 
             $row = array(
@@ -167,7 +182,7 @@ class TENREC_Exec {
     /** CSV 一括登録。commit が 1 でなければ、確認用の結果だけを返す */
     public static function ajax_bulk() {
         TENREC_Ajax_Helper::verify( TENREC_Caps::cap( TENREC_Caps::EDIT ) );
-        $plan  = self::plan_bulk( TENREC_Ajax_Helper::json_param( 'items' ), self::get_list(), TENREC_Base::active() );
+        $plan  = self::plan_bulk( TENREC_Ajax_Helper::json_param( 'items' ), self::get_list(), self::targets() );
         $added = 0;
         if ( '1' === TENREC_Ajax_Helper::text_param( 'commit' ) ) {
             foreach ( $plan as $row ) {
@@ -194,7 +209,7 @@ class TENREC_Exec {
         foreach ( array( 'name', 'day', 'start', 'end', 'base' ) as $field ) {
             $item[ $field ] = TENREC_Ajax_Helper::text_param( $field );
         }
-        $row = self::plan_bulk( array( $item ), self::get_list(), TENREC_Base::active() )[0];
+        $row = self::plan_bulk( array( $item ), self::get_list(), self::targets() )[0];
         if ( 'new' !== $row['status'] ) {
             wp_send_json_error( array( 'message' => 'same' === $row['status'] ? '同じ内容が登録済みです。' : $row['note'] ) );
         }
@@ -206,11 +221,12 @@ class TENREC_Exec {
         wp_send_json_success( array( 'id' => $id ) + $row );
     }
 
-    /** 担当する拠点を変える（空 = 全拠点） */
+    /** 担当する拠点か所属を変える（空 = 全拠点） */
     public static function ajax_set_base() {
         global $wpdb;
         TENREC_Ajax_Helper::verify( TENREC_Caps::cap( TENREC_Caps::EDIT ) );
-        $base = TENREC_Base::valid( TENREC_Ajax_Helper::text_param( 'base' ) );
+        $base = TENREC_Ajax_Helper::text_param( 'base' );
+        $base = in_array( $base, self::targets(), true ) ? $base : '';
         if ( false === $wpdb->update( self::table(), array( 'base' => $base ), array( 'id' => (int) TENREC_Ajax_Helper::text_param( 'id' ) ) ) ) {
             wp_send_json_error( array( 'message' => '保存に失敗しました。' ) );
         }

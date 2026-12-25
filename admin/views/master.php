@@ -16,7 +16,7 @@
         <div class="card card-csv">
             <div class="card-title card-title-csv">📥 CSV一括登録</div>
             <div class="csv-actions">
-                <div class="alert alert-info">1行目の見出し（執行者・曜日区分・開始時刻・終了時刻・拠点）で列を見分けます。登録済みの行は変わりません。</div>
+                <div class="alert alert-info">1行目の見出し（執行者・曜日区分・開始時刻・終了時刻・拠点）で列を見分けます。1つの所属だけの執行者は、拠点の列に「所属:所属名」と書きます。登録済みの行は変わりません。</div>
                 <div class="csv-buttons">
                     <label class="btn btn-primary btn-file">📂 CSVファイルを選択<input type="file" id="exec-csv-input" accept=".csv"></label>
                     <button type="button" class="btn btn-secondary" id="btn-exec-csv-template">⬇ テンプレートDL</button>
@@ -36,7 +36,7 @@
                 <div class="form-group"><label for="exec-start">開始時刻</label><input type="text" id="exec-start" placeholder="例：17:00" maxlength="5"></div>
                 <div class="form-group"><label for="exec-end">終了時刻</label><input type="text" id="exec-end" placeholder="例：31:59" maxlength="5"></div>
                 <div class="form-group">
-                    <label for="exec-base">拠点</label>
+                    <label for="exec-base">拠点・所属</label>
                     <select id="exec-base"><option value="">全拠点</option></select>
                 </div>
                 <div class="form-group form-group-actions">
@@ -125,9 +125,9 @@
             </div>
             <p id="base-error" class="alert alert-warn" role="alert" hidden></p>
             <div id="base-table"></div>
-            <p class="row-count">廃止すると、拠点の選択画面に出なくなり、新しい入力もできません。過去の記録は「全拠点をまとめて見る」から見る・印刷ができます。名前の変更はできません。</p>
+            <p class="row-count">廃止すると、その拠点の所属は、新しい入力ができなくなります（下の表で別の拠点を選べば、続けて使えます）。過去の記録は残ります。名前の変更はできません。</p>
         </div>
-        <div class="alert alert-info">点呼画面で拠点を選ぶと、ここでその拠点にした所属の社員だけが並びます。変更はすぐに保存されます。</div>
+        <div class="alert alert-info">点呼記録の表は、所属1つにつき1枚です。拠点は、点呼執行者と車両をまとめる単位です。事務など点呼をしない所属は「点呼の対象にしない」にすると、最初の画面に出ません（応援で乗務する日は、乗務する所属の表に「行を追加」して選びます）。変更はすぐに保存されます。</div>
         <p id="aff-note" class="vehicle-note" role="status"></p>
         <div id="aff-table"></div>
     </div>
