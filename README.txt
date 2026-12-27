@@ -1,5 +1,5 @@
 === 点呼記録システム ===
-Version: 2.13.0
+Version: 2.14.0
 
 == 概要 ==
 日毎の点呼記録簿・リスト集計・日常点検表・マスタ（執行者／車両）を管理する WordPress 管理画面プラグイン。
@@ -69,6 +69,13 @@ v2.13.0 で、点呼記録の表を、拠点ごとから所属ごと（社員マ
   ・Excel取込：社員の過半数がほかの所属のブックは、取り込まずに知らせる
   ・以前の記録は、DBの更新時に所属へ割り当てる（TENREC_Sheet::assign_all）。Excel取込の行はブックの社員の過半数の所属、ほかは運転者の所属。
     決まらない行は、同じ拠点のすべての表に出し、「所属の表」の欄で選んでもらう。点呼の内容と更新日時は変えない
+
+v2.14.0 で、Excel取込のときに、登録済みと違う値を選んで上書きできるようにした（v2.7.0 の「登録済みの値は変えない」は、選ばないときの動き）。
+  ・確認画面で1件ずつ選ぶ。時刻と実施日（翌日など）は、組で上書きする。最初は何も選ばれていない
+  ・画面で人が入れた・直した値には「画面で直した値」と表示する。「まとめて選ぶ」では選ばれない
+  ・確認した後に登録済みの記録が変わっていれば、その日は何も変えずに知らせる
+  ・Excel が空欄の項目、点呼執行者、所属は上書きしない。Excel にない登録済みの行は、消さずに知らせる
+  ・上書きの前後の値は、訂正履歴に「Excelで上書き」として残す（操作名 row_import）
   ・1台目の行がないのに翌日になっている乗務前点呼は、重大な確認事項（ROL003）として出す
 
 == 更新時の注意 ==
@@ -138,7 +145,7 @@ roll-call-record/
   tenrec_daily_save_row / tenrec_daily_save_staff / tenrec_daily_delete_row
   tenrec_daily_clear / tenrec_daily_copy_prev / tenrec_daily_restore
   （tenrec_daily_save / tenrec_daily_delete は v2.1 以前の画面用。常にエラーを返す）
-  tenrec_import_preview（aff, file, untimed）/ tenrec_import_run（同左＋days）
+  tenrec_import_preview（aff, file, untimed）/ tenrec_import_run（同左＋days, over）
   tenrec_roster_select（ymd, hide, show）/ tenrec_roster_set_default（hide, show）/ tenrec_roster_set_aff_base（aff, base）
   tenrec_base_change（op, name）/ tenrec_exec_set_base（id, base）/ tenrec_aff_own_staff（aff, own）
   tenrec_exec_save / tenrec_exec_delete / tenrec_exec_bulk（items, commit。commit=1 で登録、なければ確認だけ）

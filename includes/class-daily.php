@@ -617,8 +617,10 @@ class TENREC_Daily {
 
     /**
      * Excel から読んだ行を、登録済みの行と突き合わせる。登録済みの値は変えず、空欄だけを補う。
+     * 違う値のうち、どの行のことか決まるものには rid と、一緒に上書きする組（key）を付ける。
      *
-     * @return array [ add => 追加する行の添字, fill => [ rid => [ driver, values ] ], diffs => [ [ driver, field, now, excel ] ], same => 変更のない行数 ]
+     * @return array [ add => 追加する行の添字, fill => [ rid => [ driver, values ] ], diffs => [ [ driver, field, now, excel, rid, key ] ],
+     *                 held => [ rid => [ key => 上書きするまで補わない空欄 ] ], extra => Excel にない登録済みの行, same => 変更のない行数 ]
      */
     public static function plan_import( $current, $incoming ) {
         // 社員が分かる行は人で、分からない行は氏名（なければ車番）で比べる
@@ -629,9 +631,15 @@ class TENREC_Daily {
             $hit = TENREC_Employee::match_name( $e['driver'] ?? '' );
             return 1 === count( $hit ) ? 'e' . $hit[0]['id'] : 'n' . ( TENREC_Employee::normalize_name( $e['driver'] ?? '' ) ?: ( $e['car'] ?? '' ) );
         };
-        $plan = array( 'add' => array(), 'fill' => array(), 'diffs' => array(), 'same' => 0 );
+        $plan = array( 'add' => array(), 'fill' => array(), 'diffs' => array(), 'held' => array(), 'extra' => array(), 'same' => 0 );
         $used = array();
         $sheets = TENREC_Sheet::all();
+        $people = array_count_values( array_map( $who, $incoming ) );
+        foreach ( $incoming ? $current : array() as $e ) {
+            if ( ! self::is_blank( $e ) && ! isset( $people[ $who( $e ) ] ) && TENREC_Sheet::of( $e, $sheets ) === (int) $incoming[0]['affId'] ) {
+                $plan['extra'][] = $e;
+            }
+        }
 
         foreach ( $incoming as $i => $new ) {
             $rows = array_values( array_filter( $current, function ( $e ) use ( $who, $new ) {
@@ -644,6 +652,9 @@ class TENREC_Daily {
             $free = array_values( array_filter( $rows, function ( $e ) use ( $used, $new, $sheets ) {
                 return ! isset( $used[ $e['rid'] ] ) && in_array( $e['car'] ?? '', array( '', $new['car'] ), true ) && in_array( TENREC_Sheet::of( $e, $sheets ), array( 0, (int) $new['affId'] ), true );
             } ) );
+            // 車番だけが違っても、登録済みも Excel も1行ずつなら同じ行と分かる
+            $moved = ! $free && 1 === count( $rows ) && 1 === $people[ $who( $new ) ] && '' !== $new['car'] && in_array( TENREC_Sheet::of( $rows[0], $sheets ), array( 0, (int) $new['affId'] ), true );
+            $free  = $moved ? $rows : $free;
             if ( ! $free ) {
                 $other = array_values( array_filter( $rows, function ( $e ) use ( $new ) {
                     return ( $e['car'] ?? '' ) === $new['car'];
@@ -679,13 +690,19 @@ class TENREC_Daily {
                 if ( $empty ) {
                     $values[ $f ] = $v;
                 } else {
-                    $plan['diffs'][] = array( 'driver' => $new['driver'], 'field' => $f, 'now' => $now, 'excel' => $v );
+                    $diff = array( 'driver' => $new['driver'], 'field' => $f, 'now' => $now, 'excel' => $v );
+                    if ( ! in_array( $f, array( 'affId', 'empId' ), true ) ) {
+                        // 時刻と実施日は組で決まる。確認事項は点呼方法に連動する
+                        $key   = preg_match( '/(Time|Day)$/', $f ) ? 'times' : str_replace( 'Kakunin', 'Method', $f );
+                        $diff += array( 'rid' => $row['rid'], 'key' => $moved ? 'row' : $key );
+                    }
+                    $plan['diffs'][] = $diff;
                     $differs         = true;
                     $time_differs    = $time_differs || (bool) preg_match( '/(Time|Day)$/', $f );
                 }
             }
             // 実施日（翌日など）はほかの時刻から決めているため、時刻が違う行を一部だけ補うと誤った勤務になる
-            if ( $values && ! $time_differs ) {
+            if ( $values ) {
                 if ( isset( $values['affId'] ) ) {
                     $values['base'] = $new['base'];
                 }
@@ -693,6 +710,10 @@ class TENREC_Daily {
                     $values['driver']  = $new['driver'];
                     $values['empCode'] = $new['empCode'];
                 }
+            }
+            if ( $values && ( $time_differs || $moved ) ) {
+                $plan['held'][ $row['rid'] ] = array( $moved ? 'row' : 'times' => $values );
+            } elseif ( $values ) {
                 $plan['fill'][ $row['rid'] ] = array( 'driver' => $new['driver'], 'values' => $values );
             } elseif ( ! $differs ) {
                 $plan['same']++;
@@ -702,13 +723,58 @@ class TENREC_Daily {
     }
 
     /**
-     * Excel から読んだ1日分を取り込む。登録済みの値は変えない。
+     * 登録済みと違う値を、上書きする組ごとにまとめる。
      *
-     * @param array $data TENREC_Excel_Import::parse() の1日分
+     * @return array [ 印 => [ rid, driver, items => [ [ field, now, excel ] ], values => 上書きする値 ] ]
+     *               印は登録済みの値と Excel の値から作る。確認した後にどちらかが変われば、別の印になる
      */
-    public static function import_day( $ymd, $sheet, $data, $file ) {
-        return self::mutate( $ymd, 'Excel取込：' . $file, function ( $day ) use ( $ymd, $sheet, $data ) {
+    public static function overwrites( $plan ) {
+        $groups = array();
+        foreach ( $plan['diffs'] as $d ) {
+            if ( ! isset( $d['rid'] ) ) {
+                continue;
+            }
+            $g = &$groups[ $d['rid'] . '|' . $d['key'] ];
+            $g = $g ? $g : array( 'rid' => $d['rid'], 'driver' => $d['driver'], 'items' => array(), 'values' => $plan['held'][ $d['rid'] ][ $d['key'] ] ?? array() );
+            $g['items'][]              = array( 'field' => $d['field'], 'now' => $d['now'], 'excel' => $d['excel'] );
+            $g['values'][ $d['field'] ] = $d['excel'];
+            unset( $g );
+        }
+        $out = array();
+        foreach ( $groups as $key => $g ) {
+            $out[ md5( $key . wp_json_encode( array( $g['items'], $g['values'] ) ) ) ] = $g;
+        }
+        return $out;
+    }
+
+    /** 画面で人が入れた・直した項目 [ rid => [ 項目 => true ] ]。その後で Excel から上書きした項目は除く */
+    public static function edited_fields( $history ) {
+        $out = array();
+        foreach ( array_reverse( $history ) as $h ) { // 古い順にする
+            foreach ( in_array( $h['action'], array( 'row_add', 'row_update', 'row_import' ), true ) ? array_keys( (array) $h['after'] ) : array() as $f ) {
+                if ( 'row_import' === $h['action'] ) {
+                    unset( $out[ $h['rid'] ][ $f ] );
+                } else {
+                    $out[ $h['rid'] ][ $f ] = true;
+                }
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Excel から読んだ1日分を取り込む。登録済みの値は、確認画面で選んだものだけを上書きする。
+     *
+     * @param array    $data  TENREC_Excel_Import::parse() の1日分
+     * @param string[] $picks 上書きする組の印（overwrites()）
+     */
+    public static function import_day( $ymd, $sheet, $data, $file, $picks = array() ) {
+        return self::mutate( $ymd, 'Excel取込：' . $file, function ( $day ) use ( $ymd, $sheet, $data, $picks ) {
             $plan    = self::plan_import( $day['entries'], $data['entries'] );
+            $over    = $picks ? array_intersect_key( self::overwrites( $plan ), array_flip( $picks ) ) : array();
+            if ( count( $over ) !== count( $picks ) ) {
+                return self::error( 'changed', '確認している間に、登録済みの記録が変わりました。この日は何も変えていません。もう一度ファイルを選んで確認してください。' );
+            }
             $added   = array();
             $sources = array(); // [ rid => Excel の行番号 ]
             foreach ( $plan['add'] as $i ) {
@@ -726,14 +792,29 @@ class TENREC_Daily {
                 $i                    = self::find_row( $day['entries'], (string) $rid );
                 $day['entries'][ $i ] = self::stamp( array_merge( $day['entries'][ $i ], $fill['values'] ) );
             }
+            $before = array();
+            $after  = array();
+            foreach ( $over as $g ) {
+                $i = self::find_row( $day['entries'], $g['rid'] );
+                foreach ( $g['values'] as $f => $v ) {
+                    $before[ $g['rid'] ][ $f ]  = (string) ( $day['entries'][ $i ][ $f ] ?? '' );
+                    $after[ $g['rid'] ][ $f ]   = $v;
+                    $day['entries'][ $i ][ $f ] = $v;
+                }
+                $day['entries'][ $i ] = self::stamp( $day['entries'][ $i ] );
+            }
+            $log = array();
+            foreach ( $after as $rid => $values ) {
+                $log[] = array( (string) $rid, 'row_import', $before[ $rid ], $values );
+            }
             // 点呼が1件もない日（予定だけのシート）には、執行者も入れない
             $base  = TENREC_Sheet::staff_key( $day, $ymd, $sheet );
             $staff = $data['entries'] ? self::fill_staff( $day, $base, $data['staff'] ) : array();
             if ( ! $added && ! $plan['fill'] && ! $staff ) {
-                return array( 'day' => $day, 'log' => array() );
+                return array( 'day' => $day, 'log' => $log );
             }
-            $after = array( 'entries' => $added, 'filled' => $plan['fill'], 'staff' => $staff, 'base' => $base, 'affId' => $sheet['id'], 'sheet' => $ymd, 'sources' => $sources );
-            return array( 'day' => $day, 'log' => array( array( '', 'day_import', array(), $after ) ) );
+            $import = array( 'entries' => $added, 'filled' => $plan['fill'], 'staff' => $staff, 'base' => $base, 'affId' => $sheet['id'], 'sheet' => $ymd, 'sources' => $sources );
+            return array( 'day' => $day, 'log' => array_merge( array( array( '', 'day_import', array(), $import ) ), $log ) );
         } );
     }
 

@@ -6,6 +6,7 @@ if ( ! defined( 'ABSPATH' ) ) exit;
  *
  * 日付シート（YYYYMMDD）が並ぶ月次ブックを読み、点呼記録の行に変換する。
  * 先に preview で差分を見せ、選んだ日だけを TENREC_Daily::import_day() で保存する。
+ * 登録済みの値は、確認画面で選んだものだけを上書きする。
  *
  * ・Excel は 1 運行 1 行。同じ人・同じ車番の行は、画面と同じく 1 行（最大 3 運行）にまとめる
  * ・前の点呼より早い時刻は翌日とし、確認画面に「翌」と表示する。33:24 のように日を含む時刻は、その日を使う
@@ -404,13 +405,22 @@ class TENREC_Excel_Import {
             foreach ( $d['entries'] ? TENREC_Daily::staff_diffs( $saved[ $ymd ] ?? null, (string) $ymd, $sheet, $d['staff'] ) : array() as $f => $now ) {
                 $plan['diffs'][] = array( 'driver' => '点呼執行者', 'field' => $f, 'now' => $now, 'excel' => $d['staff'][ $f ] );
             }
+            $over   = TENREC_Daily::overwrites( $plan );
+            $edited = $over ? TENREC_Daily::edited_fields( TENREC_History::get_day( (string) $ymd ) ) : array();
+            foreach ( $over as $sig => $g ) {
+                $over[ $sig ] = array( 'sig' => $sig, 'driver' => $g['driver'], 'items' => $g['items'], 'edited' => (bool) array_intersect_key( $edited[ $g['rid'] ] ?? array(), $g['values'] ) );
+            }
             $out[] = array(
                 'ymd'      => (string) $ymd,
+                'over'     => array_values( $over ),
+                'extra'    => array_map( array( __CLASS__, 'describe' ), $plan['extra'] ),
                 'added'    => array_map( function ( $i ) use ( $d ) {
                     return self::describe( $d['entries'][ $i ] );
                 }, $plan['add'] ),
                 'filled'   => array_values( $plan['fill'] ),
-                'diffs'    => $plan['diffs'],
+                'diffs'    => array_values( array_filter( $plan['diffs'], function ( $d ) {
+                    return ! isset( $d['rid'] );
+                } ) ),
                 'same'     => $plan['same'],
                 'skipped'  => $d['skipped'],
                 'warnings' => $d['warnings'],
@@ -427,8 +437,9 @@ class TENREC_Excel_Import {
         $file   = mb_substr( sanitize_text_field( wp_unslash( $_FILES['file']['name'] ) ), 0, 150 );
         $saved  = array();
         $failed = array();
+        $over   = TENREC_Ajax_Helper::json_param( 'over' ); // [ 日付 => 上書きする組の印 ]
         foreach ( array_unique( array_map( 'strval', TENREC_Ajax_Helper::json_param( 'days' ) ) ) as $ymd ) {
-            $result = isset( $days[ $ymd ] ) ? TENREC_Daily::import_day( $ymd, $sheet, $days[ $ymd ], $file ) : new WP_Error( 'sheet', 'シートがありません。' );
+            $result = isset( $days[ $ymd ] ) ? TENREC_Daily::import_day( $ymd, $sheet, $days[ $ymd ], $file, array_values( array_unique( array_map( 'strval', (array) ( $over[ $ymd ] ?? array() ) ) ) ) ) : new WP_Error( 'sheet', 'シートがありません。' );
             if ( is_wp_error( $result ) ) {
                 $failed[] = array( 'ymd' => $ymd, 'message' => $result->get_error_message() );
             } else {
