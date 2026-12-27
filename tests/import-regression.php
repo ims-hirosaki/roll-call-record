@@ -93,6 +93,26 @@ check( '時刻が違う行は補わず、違いを知らせる', array( $p['fill
 $p = TENREC_Daily::plan_import( array( array_merge( $now, array( 'affId' => '2' ) ) ), $new );
 check( 'ほかの所属の表に同じ人の行があれば追加せず、その所属を知らせる', array( $p['add'], $p['diffs'] ), array( array(), array( array( 'driver' => '試験 一郎', 'field' => 'affId', 'now' => '2', 'excel' => '1' ) ) ) );
 
+
+// 登録済みの値の上書き
+$over = function ( $current, $incoming ) { return array_values( TENREC_Daily::overwrites( TENREC_Daily::plan_import( $current, $incoming ) ) ); };
+check( '同じ内容なら上書きするものはない', $over( array( $now ), $new ), array() );
+$g = $over( array( array_merge( $now, array( 'g3Time' => '09:00', 'g3Day' => '0', 'dest' => '盛岡', 'note' => 'メモ' ) ) ), $new );
+check( '時刻と実施日は組で、ほかの項目は別に選ぶ。Excel が空欄の項目は含めない', array_column( $g, 'values' ), array( array( 'dest' => '仙台' ), array( 'g3Time' => '03:00', 'g3Day' => '1' ) ) );
+$g = $over( array( array_merge( $half, array( 'g1Time' => '02:00' ) ) ), $new );
+check( '時刻を上書きするときは、補わずにいた空欄も入れる', $g[0]['values'], array( 'g3Method' => '対面', 'g3Kakunin' => '〇', 'g3Time' => '03:00', 'g3Day' => '1', 'g1Time' => '06:00' ) );
+$g = $over( array( array_merge( $now, array( 'car' => '青森 100 い 2', 'dest' => '盛岡' ) ) ), $new );
+check( '登録済みも Excel も1行なら、車番の違いも1組で上書きできる', array_column( $g, 'values' ), array( array( 'car' => '青森 100 あ 1', 'dest' => '仙台' ) ) );
+$p = TENREC_Daily::plan_import( array( array_merge( $now, array( 'car' => '青森 100 い 2' ) ), array_merge( $now, array( 'rid' => 'r2', 'car' => '青森 100 う 7' ) ) ), $new );
+check( '登録済みが2行あれば、どちらの車番か決めない', array( TENREC_Daily::overwrites( $p ), count( $p['diffs'] ) ), array( array(), 1 ) );
+$p = TENREC_Daily::plan_import( array( $now, array_merge( $now, array( 'rid' => 'e2', 'empId' => '2', 'driver' => '試験 二郎' ) ), array_merge( $now, array( 'rid' => 'e3', 'empId' => '3', 'affId' => '2' ) ) ), $new );
+check( 'Excel にない行を知らせる。ほかの所属の行は含めない', array_column( $p['extra'], 'rid' ), array( 'e2' ) );
+$a = TENREC_Daily::overwrites( TENREC_Daily::plan_import( array( array_merge( $now, array( 'dest' => '盛岡' ) ) ), $new ) );
+$b = TENREC_Daily::overwrites( TENREC_Daily::plan_import( array( array_merge( $now, array( 'dest' => '秋田' ) ) ), $new ) );
+check( '登録済みの値が変われば、別の印になる', array_intersect_key( $a, $b ), array() );
+$h = function ( $action, $after ) { return array( 'rid' => 'e1', 'action' => $action, 'after' => $after ); };
+check( '画面で直した項目。後から Excel で上書きした項目は除く（履歴は新しい順）', TENREC_Daily::edited_fields( array( $h( 'row_import', array( 'dest' => 'x' ) ), $h( 'row_update', array( 'dest' => 'y', 'g3Day' => '1' ) ), $h( 'day_import', array( 'entries' => array() ) ) ) ), array( 'e1' => array( 'g3Day' => true ) ) );
+
 $p = TENREC_Daily::plan_import( array( array_merge( $now, array( 'affId' => '', 'base' => '' ) ) ), $new );
 check( '所属のない行には所属と拠点を補う', $p['fill']['e1']['values'], array( 'affId' => '1', 'base' => '本社' ) );
 $m = new ReflectionMethod( 'TENREC_Excel_Import', 'other_sheet' );

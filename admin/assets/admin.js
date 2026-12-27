@@ -1391,10 +1391,10 @@
   }
 
   // ── 訂正履歴 ──
-  const ACTION_LABELS = { row_add: '行を追加', row_update: '変更', row_delete: '行を削除', day_clear: 'クリア', day_copy: '前日コピー', day_import: 'Excel取込', staff_update: '執行者を変更', restore: '復元', day_done: '入力完了', day_undone: '入力完了を取消' };
+  const ACTION_LABELS = { row_add: '行を追加', row_update: '変更', row_delete: '行を削除', day_clear: 'クリア', day_copy: '前日コピー', day_import: 'Excel取込', row_import: 'Excelで上書き', staff_update: '執行者を変更', restore: '復元', day_done: '入力完了', day_undone: '入力完了を取消' };
 
   function historyDetail(h) {
-    if (h.action === 'row_add' || h.action === 'row_update' || h.action === 'staff_update') {
+    if (h.action === 'row_add' || h.action === 'row_update' || h.action === 'row_import' || h.action === 'staff_update') {
       return Object.keys(h.before || {}).filter(f => f !== 'empId' && !/Kakunin$/.test(f))
         .map(f => `${esc(fieldLabel(f))}：${esc(fieldText(f, h.before[f]))} → <b>${esc(fieldText(f, h.after[f]))}</b>`).join('<br>');
     }
@@ -1485,11 +1485,13 @@
 
   function renderImportPreview() {
     const fold = (title, lines, cls) => lines.length ? `<details class="${cls || ''}"><summary>${title}</summary>${lines.map(esc).join('<br>')}</details>` : '';
+    const overLine = (i, x) => `<label class="import-over"><input type="checkbox" data-import-over="${i}" value="${esc(x.sig)}" ${x.edited ? 'data-edited' : ''}>
+      <span>${esc(x.driver)}${x.edited ? ' <span class="badge badge-red">画面で直した値</span>' : ''}：${x.items.filter(v => !/Kakunin$/.test(v.field) || x.items.length === 1).map(v => `${esc(fieldLabel(v.field))}「${esc(fieldText(v.field, v.now))}」→<b>「${esc(fieldText(v.field, v.excel))}」</b>`).join('、')}</span></label>`;
     const rows = importDays.map((d, i) => {
       const n = d.added.length + d.filled.length;
       const future = d.ymd > D.today;
       return `<tr>
-        <td><input type="checkbox" data-import-day="${i}" aria-label="${esc(formatDateJa(d.ymd))}を取り込む" ${n && !future ? 'checked' : ''} ${n ? '' : 'disabled'}></td>
+        <td><input type="checkbox" data-import-day="${i}" aria-label="${esc(formatDateJa(d.ymd))}を取り込む" ${n && !future ? 'checked' : ''} ${n || d.over.length ? '' : 'disabled'}></td>
         <td class="nowrap">${esc(formatDateJa(d.ymd))}${future && n ? '<br><span class="badge badge-red">未来の日付</span>' : ''}</td>
         <td class="import-detail">
           ${fold(`追加する行：${d.added.length}行`, d.added)}
@@ -1498,11 +1500,16 @@
           ${fold(`点呼時間がないため除外：${d.skipped.length}行`, d.skipped)}
         </td>
         <td class="import-detail">
-          ${fold(`登録済みと違う値：${d.diffs.length}件（登録済みを残します）`, d.diffs.map(x => `${x.driver}：${fieldLabel(x.field)}　登録済み「${fieldText(x.field, x.now)}」／Excel「${fieldText(x.field, x.excel)}」`), 'is-warn')}
+          ${d.over.length ? `<details class="is-warn" open><summary>登録済みと違う値：${d.over.length}件（チェックしたものだけ、Excelの値で上書きします）</summary>${d.over.map(x => overLine(i, x)).join('')}</details>` : ''}
+          ${fold(`Excelにない登録済みの行：${d.extra.length}行（消しません。不要なら画面で削除してください）`, d.extra, 'is-warn')}
+          ${fold(`そのほかの違い：${d.diffs.length}件（登録済みを残します。必要なら画面で直してください）`, d.diffs.map(x => `${x.driver}：${fieldLabel(x.field)}　登録済み「${fieldText(x.field, x.now)}」／Excel「${fieldText(x.field, x.excel)}」`), 'is-warn')}
           ${d.warnings.map(w => `<div class="is-warn">⚠ ${esc(w)}</div>`).join('')}
         </td></tr>`;
     });
-    document.getElementById('import-result').innerHTML = `<div class="tbl-wrap"><table><thead><tr>
+    const over = importDays.flatMap(d => d.over), free = over.filter(x => !x.edited).length;
+    document.getElementById('import-result').innerHTML = (over.length ? `<div class="import-option"><button type="button" class="btn btn-secondary btn-sm" id="btn-over-all" ${free ? '' : 'disabled'}>登録済みと違う値を、まとめて選ぶ（${free}件）</button>
+      <button type="button" class="btn btn-secondary btn-sm" id="btn-over-none">選ばない</button>${over.length > free ? `<span>「画面で直した値」${over.length - free}件は、まとめて選べません。1件ずつ確認してください。</span>` : ''}</div>` : '')
+      + `<div class="tbl-wrap"><table><thead><tr>
       <th><input type="checkbox" id="import-all" aria-label="すべて選択"></th><th>日付</th><th>取り込む内容</th><th>確認してください</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>
       <div class="form-actions import-option"><button type="button" class="btn btn-primary" id="btn-import-run"></button></div>`;
     updateImportButton();
@@ -1511,26 +1518,44 @@
   function pickedImportDays() {
     return [...document.querySelectorAll('[data-import-day]:checked')].map(el => importDays[el.dataset.importDay].ymd);
   }
+  /** 取り込む日のうち、上書きに選んだもの [ 日付 => 印の一覧 ] */
+  function pickedOverwrites() {
+    const out = {};
+    document.querySelectorAll('[data-import-over]:checked').forEach(el => {
+      if (!document.querySelector(`[data-import-day="${el.dataset.importOver}"]`).checked) return;
+      const ymd = importDays[el.dataset.importOver].ymd;
+      (out[ymd] = out[ymd] || []).push(el.value);
+    });
+    return out;
+  }
+  /** 上書きを選んだ日は、取り込む日にする。上書きしかない日は、選ばなくなったら外す */
+  function syncImportDay(i) {
+    const day = document.querySelector(`[data-import-day="${i}"]`), d = importDays[i];
+    if (document.querySelector(`[data-import-over="${i}"]:checked`)) day.checked = true;
+    else if (!d.added.length && !d.filled.length) day.checked = false;
+  }
   function updateImportButton() {
     const btn = document.getElementById('btn-import-run');
     if (!btn) return;
     const n = pickedImportDays().length;
-    btn.textContent = `💾 選んだ${n}日分を「${currentSheet.name}」に登録`;
+    const m = Object.values(pickedOverwrites()).flat().length;
+    btn.textContent = `💾 選んだ${n}日分を「${currentSheet.name}」に登録${m ? `（${m}件を上書き）` : ''}`;
     btn.disabled = !n;
   }
 
   async function runImport() {
     const days = pickedImportDays();
     if (!days.length || !whenSaved()) return;
+    const over = pickedOverwrites(), m = Object.values(over).flat().length;
     const r = await dialog({
-      title: 'Excel取込', message: `${days.length}日分を「${currentSheet.name}」の記録として登録します。`,
+      title: 'Excel取込', message: `${days.length}日分を「${currentSheet.name}」の記録として登録します。` + (m ? `\n\n登録済みの ${m}件を、Excelの値で上書きします。前の値は「訂正履歴」に残ります。` : ''),
       buttons: [['', 'キャンセル', 'btn-secondary'], ['ok', '登録', 'btn-primary']]
     });
     if (!r.value) return;
     showLoading(true);
     let html;
     try {
-      const res = await ajax('tenrec_import_run', Object.assign(importParams(), { days }));
+      const res = await ajax('tenrec_import_run', Object.assign(importParams(), { days, over }));
       html = (res.saved.length ? `<div class="alert alert-success">✅ ${res.saved.length}日分を登録しました。</div>` : '')
         + (res.failed.length ? `<div class="alert alert-warn">登録できなかった日があります。<br>${res.failed.map(f => esc(`${formatDateJa(f.ymd)}：${f.message}`)).join('<br>')}</div>` : '');
       for (const ym of new Set(res.saved.map(d => d.slice(0, 6)))) await loadMonthData(ym);
@@ -1554,9 +1579,18 @@
     document.getElementById('import-untimed').addEventListener('change', previewImport);
     document.getElementById('import-result').addEventListener('change', ev => {
       if (ev.target.id === 'import-all') panel.querySelectorAll('[data-import-day]:not(:disabled)').forEach(el => { el.checked = ev.target.checked; });
+      if (ev.target.dataset.importOver) syncImportDay(ev.target.dataset.importOver);
       updateImportButton();
     });
-    document.getElementById('import-result').addEventListener('click', ev => { if (ev.target.id === 'btn-import-run') runImport(); });
+    document.getElementById('import-result').addEventListener('click', ev => {
+      if (ev.target.id === 'btn-import-run') runImport();
+      if (ev.target.id === 'btn-over-all' || ev.target.id === 'btn-over-none') {
+        const on = ev.target.id === 'btn-over-all';
+        panel.querySelectorAll('[data-import-over]').forEach(el => { el.checked = on && el.dataset.edited === undefined; });
+        importDays.forEach((d, i) => { if (d.over.length) syncImportDay(i); });
+        updateImportButton();
+      }
+    });
   }
 
   // ── 執行者の自動補完 ──

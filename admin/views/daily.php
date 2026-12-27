@@ -45,7 +45,7 @@ $tenrec_name     = $tenrec_sheet ? $tenrec_sheet['label'] : ( $tenrec_aff ? TENR
     <?php if ( TENREC_Caps::can( TENREC_Caps::EDIT ) && ! $tenrec_readonly ) : ?>
     <div class="card card-csv" id="import-panel" hidden>
         <div class="card-title card-title-csv">📥 点呼記録簿Excelの取込（<?php echo esc_html( $tenrec_name ); ?>）</div>
-        <div class="alert alert-info">すべての行を「<?php echo esc_html( $tenrec_name ); ?>」の記録として取り込みます。登録済みの値は変えず、ない行の追加と空欄の補完だけを行います。「登録」を押すまで保存しません。</div>
+        <div class="alert alert-info">すべての行を「<?php echo esc_html( $tenrec_name ); ?>」の記録として取り込みます。ない行の追加と空欄の補完を行います。登録済みと違う値は、選んだものだけを上書きします。「登録」を押すまで保存しません。</div>
         <div class="csv-buttons">
             <label class="btn btn-primary btn-file">📂 Excelファイルを選択<input type="file" id="import-file" accept=".xlsx,.xlsm"></label>
             <button type="button" class="btn btn-secondary" id="btn-import-close">閉じる</button>
